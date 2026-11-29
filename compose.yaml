@@ -16,6 +16,10 @@ services:
       APP_SECRET: local-development-secret
       DATABASE_URL: mysql://cms:cms@database:3306/cms?serverVersion=11.4.0-MariaDB&charset=utf8mb4
       PUBLIC_SITE_URL: ${CMS_PUBLIC_SITE_URL:-http://localhost:8080}
+      CMS_THEME_CATALOG_URL: ${CMS_THEME_CATALOG_URL:-}
+      CMS_THEME_CATALOG_SHA256: ${CMS_THEME_CATALOG_SHA256:-}
+      CMS_EXTENSION_CATALOG_URL: ${CMS_EXTENSION_CATALOG_URL:-}
+      CMS_EXTENSION_CATALOG_SHA256: ${CMS_EXTENSION_CATALOG_SHA256:-}
     depends_on:
       database:
         condition: service_healthy

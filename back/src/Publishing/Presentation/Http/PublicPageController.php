@@ -102,6 +102,7 @@ final readonly class PublicPageController
             'notFound' => $notFound,
             'headerNavigation' => $headerNavigation,
             'footerNavigation' => $footerNavigation,
+            'themePalette' => $this->themes?->palette($published->layout['theme']),
         ]), $status);
         $response->setPublic();
         $response->setMaxAge(60);

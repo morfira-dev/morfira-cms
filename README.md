@@ -141,16 +141,14 @@ The initial foundation contains:
 - an opt-in [approval requirement](docs/specs/page-publication-approval-policy.md) for direct and scheduled page publication;
 - locale-aware page variants grouped as translations, with stable default and prefixed public URLs, canonical links and `hreflang` alternates;
 - a visual page canvas with selection, drag-and-drop ordering, keyboard move controls, duplication and removal;
-- deployment-trusted theme packages with catalog-backed template selection and two bundled themes;
+- deployment-trusted themes and Studio installation of declarative palettes [from a file](docs/specs/install-declarative-themes.md) or [a configured remote catalog](docs/specs/install-themes-from-remote-catalog.md), with catalog-backed template selection;
 - versioned reusable sections with [language variants](docs/specs/localized-reusable-sections.md), [linked placements](docs/specs/linked-sections.md), an overview of page usages, [bulk draft refresh](docs/specs/bulk-section-refresh.md), and [per-section automatic synchronization on save](docs/specs/automatic-linked-draft-synchronization.md);
-- a versioned, container-registered extension API with declared capabilities, typed publication hooks and owner-visible diagnostics;
+- a versioned extension API with trusted container-registered hooks, owner-visible diagnostics, and [declarative theme bundles from a configured catalog](docs/specs/install-declarative-extensions.md);
 - authenticated self-service password rotation;
 - a live Admin Studio content overview with direct workspace navigation;
 - a single-image production deployment, readiness/maintenance controls, backup and restore scripts, and a production browser journey;
 - versioned `/api/v1` contracts with frontend types generated from OpenAPI 3.1;
 - architectural decision records.
-
-Remote theme and extension installation remain planned.
 
 ## Import drafts from WordPress
 

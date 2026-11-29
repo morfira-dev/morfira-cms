@@ -43,6 +43,11 @@ final readonly class BuiltInThemeCatalog implements ThemeCatalog
         return isset(self::THEMES[$theme]['templates'][$template]);
     }
 
+    public function has(string $theme): bool
+    {
+        return isset(self::THEMES[$theme]);
+    }
+
     public function templatePath(string $theme, string $template): string
     {
         if (!$this->supports($theme, $template)) {
@@ -50,5 +55,10 @@ final readonly class BuiltInThemeCatalog implements ThemeCatalog
         }
 
         return self::THEMES[$theme]['path'];
+    }
+
+    public function palette(string $theme): ?array
+    {
+        return null;
     }
 }

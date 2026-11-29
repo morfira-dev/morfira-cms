@@ -17,6 +17,7 @@ Morfira has no stable way for separately packaged modules to declare capabilitie
 ## Actors and permissions
 - Operators install extensions through Composer/deployment and service configuration.
 - Owners inspect the installed catalog; editors cannot change executable code.
+- Owners can [install declarative theme bundles](install-declarative-extensions.md) with the existing `theme.provide` capability.
 
 ## User and system flows
 1. Trusted services register manifests and hook subscribers at container build time.

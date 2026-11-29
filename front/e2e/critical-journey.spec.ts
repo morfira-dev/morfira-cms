@@ -8,6 +8,14 @@ test.setTimeout(120_000)
 test('owner creates, edits and publishes a page through the production surface', async ({ browser, page, request }) => {
   const ownerEmail = 'owner@morfira.test'
   const ownerPassword = 'Morfira-beta-2026!'
+  const themeInstallPath = '/api/v1/admin/themes/install'
+  const themeManifest = {
+    formatVersion: 1,
+    id: 'harbor-night',
+    name: 'Harbor Night',
+    version: '1.0.0',
+    palette: { background: '#13273b', surface: '#21496c', text: '#ffffff', accent: '#ff9364' },
+  }
   await page.goto('/admin')
 
   await expect(page.getByRole('heading', { name: 'Create the CMS owner' })).toBeVisible()
@@ -807,6 +815,13 @@ test('owner creates, edits and publishes a page through the production surface',
         data: { status: 'approved' },
       })
       expect(denied.status()).toBe(403)
+      const deniedThemeInstall = await editor.request.post(themeInstallPath, {
+        headers: { 'X-CSRF-Token': editorToken }, data: themeManifest,
+      })
+      expect(deniedThemeInstall.status()).toBe(403)
+      await editor.goto('/admin/settings')
+      await expect(editor.getByRole('heading', { name: 'Настройки', exact: true })).toBeVisible()
+      await expect(editor.getByRole('heading', { name: 'Установка темы', exact: true })).toHaveCount(0)
 
       await page.goto('/admin/pages')
       await page.getByRole('button', { name: 'Очередь согласований', exact: true }).click()
@@ -1014,6 +1029,84 @@ test('owner creates, edits and publishes a page through the production surface',
     } finally {
       await editorContext.close()
     }
+  })
+
+  await test.step('shows the optional extension catalog without affecting installed extensions', async () => {
+    await page.goto('/admin/extensions')
+    await expect(page.getByText('Morfira publication observer', { exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Открыть каталог расширений', exact: true }).click()
+    const catalog = page.getByRole('dialog', { name: 'Каталог расширений', exact: true })
+    await expect(catalog.getByText('Для этого сайта не настроен удалённый каталог расширений.', { exact: true })).toBeVisible()
+    await catalog.getByRole('button', { name: 'Закрыть', exact: true }).click()
+  })
+
+  await test.step('installs a declarative theme from Settings and publishes with its palette', async () => {
+    expect((await page.request.post(themeInstallPath, { data: themeManifest })).status()).toBe(403)
+    await page.goto('/admin/settings')
+    await expect(page.getByRole('heading', { name: 'Установка темы', exact: true })).toBeVisible()
+    await page.getByRole('button', { name: 'Открыть каталог тем', exact: true }).click()
+    const remoteCatalog = page.getByRole('dialog', { name: 'Каталог тем', exact: true })
+    await expect(remoteCatalog.getByText('Для этого сайта не настроен удалённый каталог тем.', { exact: true })).toBeVisible()
+    await remoteCatalog.getByRole('button', { name: 'Закрыть', exact: true }).click()
+    const install = page.getByRole('button', { name: 'Установить тему', exact: true })
+    await expect(install).toBeDisabled()
+    await page.getByLabel('JSON-файл темы', { exact: true }).setInputFiles({
+      name: 'harbor-night.json',
+      mimeType: 'application/json',
+      buffer: Buffer.from(JSON.stringify(themeManifest)),
+    })
+    await expect(page.getByText(`${themeManifest.name} · ${themeManifest.id} · ${themeManifest.version}`, { exact: true })).toBeVisible()
+    const [installed] = await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith(themeInstallPath) && response.request().method() === 'POST'),
+      install.click(),
+    ])
+    expect(installed.status()).toBe(201)
+    expect(installed.request().postDataJSON()).toEqual(themeManifest)
+    await expect(page.getByText(`Тему «${themeManifest.name}» можно выбрать в разделе «Страницы».`, { exact: true })).toBeVisible()
+
+    const csrf = await page.request.get('/api/v1/auth/csrf')
+    expect(csrf.status()).toBe(200)
+    const { token } = await csrf.json() as components['schemas']['CsrfToken']
+    const headers = { 'X-CSRF-Token': token }
+    const replay = await page.request.post(themeInstallPath, { headers, data: themeManifest })
+    expect(replay.status()).toBe(200)
+    await expect(replay.json()).resolves.toEqual(await installed.json())
+
+    const slug = 'installed-theme-fixture'
+    const heading = 'Published with Harbor Night'
+    const create = await page.request.post('/api/v1/admin/pages', {
+      headers,
+      data: { title: 'Installed theme fixture', slug, locale: 'en' },
+    })
+    expect(create.status()).toBe(201)
+    const draft = await create.json() as components['schemas']['Page']
+    const draftPath = `/api/v1/admin/pages/${draft.id}`
+    await page.goto(`/admin/pages?draft=${draft.id}`)
+    await page.getByRole('combobox', { name: 'Тема', exact: true }).click()
+    await page.getByRole('option', { name: themeManifest.name, exact: true }).click()
+    await page.getByRole('button', { name: 'Добавить Hero', exact: true }).click()
+    await page.getByRole('textbox', { name: 'Заголовок блока', exact: true }).fill(heading)
+    const [save] = await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith(draftPath) && response.request().method() === 'PUT'),
+      page.getByRole('button', { name: 'Сохранить ревизию', exact: true }).click(),
+    ])
+    expect(save.status()).toBe(200)
+    const layout = { theme: themeManifest.id, template: 'standard' }
+    await expect(save.json()).resolves.toMatchObject({ layout, version: draft.version + 1 })
+    await page.getByRole('button', { name: 'Опубликовать', exact: true }).click()
+    await expect(page.getByText(new RegExp(`Ревизия ${draft.version + 1} опубликована`))).toBeVisible()
+
+    const [themedHtml, themedApi] = await Promise.all([
+      request.get(`/${slug}`),
+      request.get(`/api/v1/content/pages/${slug}`),
+    ])
+    expect(themedHtml.status()).toBe(200)
+    expect(await themedHtml.text()).toMatch(new RegExp(`--morfira-theme-background:\\s*${themeManifest.palette.background}`, 'i'))
+    expect(themedApi.status()).toBe(200)
+    await expect(themedApi.json()).resolves.toMatchObject({ layout, sourceRevision: draft.version + 1 })
+    await page.goto(`/${slug}`)
+    await expect(page.getByRole('heading', { name: heading, exact: true })).toBeVisible()
+    await expect(page.locator('body')).toHaveCSS('background-color', 'rgb(19, 39, 59)')
   })
 
   await test.step('requires approval of the exact revision under the site publication policy', async () => {

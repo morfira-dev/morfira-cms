@@ -3,6 +3,7 @@ import { Alert, Button, Card, CardContent, CircularProgress, FormControlLabel, M
 import { changePassword } from '../auth/api'
 import { getSiteSettings, updateSiteSettings, type SiteSettings } from './api'
 import { useAdminLocale, type AdminLocale } from '../../i18n/AdminLocaleProvider'
+import { ThemeInstaller } from './ThemeInstaller'
 
 export function SettingsWorkspace({ isOwner, adminLocale, onAdminLocaleChange, onSessionEnded }: { isOwner: boolean; adminLocale: AdminLocale; onAdminLocaleChange: (locale: AdminLocale) => Promise<void>; onSessionEnded: () => void }) {
   const { errorMessage, t } = useAdminLocale()
@@ -88,6 +89,7 @@ export function SettingsWorkspace({ isOwner, adminLocale, onAdminLocaleChange, o
         </Stack>
       )}
     </CardContent></Card>
+    {isOwner && <ThemeInstaller />}
     <Card variant="outlined"><CardContent>
       <Typography variant="h6">{t('Change password')}</Typography>
       <Stack component="form" spacing={2} sx={{ mt: 2, maxWidth: 680 }} onSubmit={submitPassword}>

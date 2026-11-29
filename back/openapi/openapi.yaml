@@ -640,6 +640,78 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/ThemeCollection' }
+  /api/v1/admin/themes/install:
+    post:
+      operationId: installTheme
+      tags: [Themes]
+      summary: Install an immutable declarative theme manifest
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/CsrfTokenHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/InstallThemeRequest' }
+      responses:
+        '200':
+          description: The identical theme is already installed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Theme' }
+        '201':
+          description: The new theme is installed and available for page layouts.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Theme' }
+        '401': { description: Authentication required. }
+        '403': { description: Owner role and a valid CSRF token are required. }
+        '409': { description: Reserved theme identifier or a different installed manifest with the same identifier. }
+        '413': { description: Theme manifest exceeds 16 KiB. }
+        '422': { description: Invalid manifest version, identifier, name, version, or palette. }
+  /api/v1/admin/themes/remote:
+    get:
+      operationId: listRemoteThemes
+      tags: [Themes]
+      summary: List themes from the deployment-configured catalog as an owner
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: Catalog entries and their installation state, or an empty list when disabled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RemoteThemeCatalogResponse' }
+        '401': { description: Authentication required. }
+        '403': { description: Owner role required. }
+        '502': { description: Configured theme catalog is unavailable or invalid. }
+    post:
+      operationId: installRemoteTheme
+      tags: [Themes]
+      summary: Install the checked manifest from the deployment-configured catalog
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/CsrfTokenHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RemoteThemeInstallRequest' }
+      responses:
+        '200':
+          description: The identical theme is already installed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Theme' }
+        '201':
+          description: The selected theme is installed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Theme' }
+        '401': { description: Authentication required. }
+        '403': { description: Owner role and a valid CSRF token are required. }
+        '404': { description: Selected theme does not exist in the catalog. }
+        '409': { description: Selected manifest changed or its identifier conflicts with an existing theme. }
+        '422': { description: Invalid identifier or digest. }
+        '502': { description: Configured theme catalog is unavailable or invalid. }
+        '503': { description: Remote theme catalog is disabled. }
   /api/v1/admin/extensions:
     get:
       operationId: listExtensions
@@ -653,6 +725,50 @@ paths:
             application/json:
               schema: { $ref: '#/components/schemas/ExtensionCollection' }
         '403': { description: Owner role required. }
+  /api/v1/admin/extensions/remote:
+    get:
+      operationId: listRemoteExtensions
+      tags: [Extensions]
+      summary: List declarative extensions from the deployment-configured catalog
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: Extension entries and installation state, or an empty list when disabled.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/RemoteExtensionCatalogResponse' }
+        '401': { description: Authentication required. }
+        '403': { description: Owner role required. }
+        '502': { description: Configured catalog is unavailable or invalid. }
+    post:
+      operationId: installRemoteExtension
+      tags: [Extensions]
+      summary: Install an exact declarative extension and its theme palettes
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/CsrfTokenHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/RemoteExtensionInstallRequest' }
+      responses:
+        '200':
+          description: The identical extension is already installed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Extension' }
+        '201':
+          description: The extension and its bundled palettes are installed.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Extension' }
+        '401': { description: Authentication required. }
+        '403': { description: Owner role and a valid CSRF token are required. }
+        '404': { description: Selected extension is absent from the catalog. }
+        '409': { description: Selected manifest changed or an extension or theme ID conflicts. }
+        '422': { description: Invalid identifier or digest. }
+        '502': { description: Configured catalog is unavailable or invalid. }
+        '503': { description: Remote extension catalog is disabled. }
   /api/v1/admin/sections:
     get:
       operationId: listReusableSections
@@ -4179,6 +4295,48 @@ components:
       required: [items]
       properties:
         items: { type: array, items: { $ref: '#/components/schemas/Theme' } }
+    InstallThemeRequest:
+      type: object
+      additionalProperties: false
+      required: [formatVersion, id, name, version, palette]
+      properties:
+        formatVersion: { type: integer, const: 1 }
+        id: { type: string, minLength: 1, maxLength: 64, pattern: '^[a-z][a-z0-9-]{0,63}$' }
+        name: { type: string, minLength: 1, maxLength: 100, description: Trimmed display name. }
+        version: { type: string, pattern: '^(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})\.(0|[1-9][0-9]{0,5})$' }
+        palette:
+          type: object
+          additionalProperties: false
+          required: [background, surface, text, accent]
+          properties:
+            background: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+            surface: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+            text: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+            accent: { type: string, pattern: '^#[0-9A-Fa-f]{6}$' }
+    RemoteThemeCatalogResponse:
+      type: object
+      additionalProperties: false
+      required: [configured, items]
+      properties:
+        configured: { type: boolean }
+        items:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [theme, sha256, state]
+            properties:
+              theme: { $ref: '#/components/schemas/Theme' }
+              sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+              state: { type: string, enum: [available, installed, conflict] }
+    RemoteThemeInstallRequest:
+      type: object
+      additionalProperties: false
+      required: [id, sha256]
+      properties:
+        id: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$' }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
     Extension:
       type: object
       additionalProperties: false
@@ -4198,6 +4356,30 @@ components:
       properties:
         apiVersion: { type: integer, const: 1 }
         items: { type: array, items: { $ref: '#/components/schemas/Extension' } }
+    RemoteExtensionCatalogResponse:
+      type: object
+      additionalProperties: false
+      required: [configured, items]
+      properties:
+        configured: { type: boolean }
+        items:
+          type: array
+          maxItems: 50
+          items:
+            type: object
+            additionalProperties: false
+            required: [extension, sha256, state]
+            properties:
+              extension: { $ref: '#/components/schemas/Extension' }
+              sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
+              state: { type: string, enum: [available, installed, conflict] }
+    RemoteExtensionInstallRequest:
+      type: object
+      additionalProperties: false
+      required: [id, sha256]
+      properties:
+        id: { type: string, maxLength: 128, pattern: '^[a-z][a-z0-9]*(?:[.-][a-z0-9]+)+$' }
+        sha256: { type: string, pattern: '^[a-f0-9]{64}$' }
     ReusableSection:
       type: object
       additionalProperties: false

@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Cms\Theme\Application;
 
+use Cms\Theme\Domain\InstalledThemeManifest;
+
 final readonly class ThemeView
 {
     /**
@@ -17,6 +19,16 @@ final readonly class ThemeView
         public array $templates,
         public array $regions,
     ) {
+    }
+
+    public static function fromInstalledManifest(InstalledThemeManifest $manifest): self
+    {
+        $templates = [];
+        foreach (InstalledThemeManifest::TEMPLATES as $id => $name) {
+            $templates[] = ['id' => $id, 'name' => $name];
+        }
+
+        return new self($manifest->id, $manifest->name, $manifest->version, $templates, ['header', 'content', 'footer']);
     }
 
     /** @return array{id: string, name: string, version: string, templates: list<array{id: string, name: string}>, regions: list<string>} */

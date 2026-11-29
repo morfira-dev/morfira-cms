@@ -4,6 +4,7 @@ declare(strict_types=1);
 
 namespace Cms\Tests\Extensions\Presentation\Http;
 
+use Cms\Extensions\Application\ExtensionBundleRegistry;
 use Cms\Identity\Infrastructure\Security\SecurityUser;
 use Cms\Identity\Infrastructure\Security\SecurityUserProvider;
 use Symfony\Bundle\FrameworkBundle\Test\WebTestCase;
@@ -17,6 +18,9 @@ final class ExtensionControllerTest extends WebTestCase
         $client = self::createClient();
         $user = $this->user(['ROLE_OWNER', 'ROLE_EDITOR']);
         $this->replaceUserProvider($user);
+        $installed = $this->createStub(ExtensionBundleRegistry::class);
+        $installed->method('all')->willReturn([]);
+        self::getContainer()->set(ExtensionBundleRegistry::class, $installed);
         $client->loginUser($user);
 
         $client->request('GET', '/api/v1/admin/extensions');

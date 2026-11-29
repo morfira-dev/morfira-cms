@@ -61,16 +61,32 @@ use Cms\Content\Infrastructure\Persistence\DoctrineContentMediaUsageLookup;
 use Cms\Content\Infrastructure\Persistence\DoctrinePageSectionUsageLookup;
 use Cms\Publishing\Application\PublishedMediaUsageLookup;
 use Cms\Publishing\Infrastructure\Persistence\DoctrinePublishedMediaUsageLookup;
+use Cms\Extensions\Application\ExtensionBundleRegistry;
 use Cms\Extensions\Application\ExtensionCatalog;
+use Cms\Extensions\Application\ExtensionInstallTransaction;
+use Cms\Extensions\Application\InstallDeclarativeExtension;
 use Cms\Extensions\Application\PagePublishedHookBus;
+use Cms\Extensions\Application\RemoteExtensionCatalogSource;
+use Cms\Extensions\Infrastructure\CompositeExtensionCatalog;
 use Cms\Extensions\Infrastructure\CoreExtension;
+use Cms\Extensions\Infrastructure\DoctrineExtensionBundleRegistry;
+use Cms\Extensions\Infrastructure\DoctrineExtensionInstallTransaction;
+use Cms\Extensions\Infrastructure\HttpsRemoteExtensionCatalogSource;
 use Cms\Extensions\Infrastructure\RegisteredExtensionCatalog;
 use Cms\Extensions\Infrastructure\SynchronousPagePublishedHookBus;
 use Cms\Theme\Application\ThemeCatalog;
+use Cms\Theme\Application\InstallTheme;
+use Cms\Theme\Application\RemoteThemeCatalogSource;
+use Cms\Theme\Domain\InstalledThemeRepository;
 use Cms\Theme\Infrastructure\BuiltInThemeCatalog;
+use Cms\Theme\Infrastructure\CompositeThemeCatalog;
+use Cms\Theme\Infrastructure\DoctrineInstalledThemeRepository;
+use Cms\Theme\Infrastructure\HttpsRemoteThemeCatalogSource;
 use Cms\Content\Domain\ReusableSectionRepository;
 use Cms\Content\Infrastructure\Persistence\DoctrineReusableSectionRepository;
 use function Symfony\Component\DependencyInjection\Loader\Configurator\tagged_iterator;
+use function Symfony\Component\DependencyInjection\Loader\Configurator\service;
+use function Symfony\Component\DependencyInjection\Loader\Configurator\env;
 
 return static function (ContainerConfigurator $container): void {
     $services = $container->services()
@@ -114,9 +130,22 @@ return static function (ContainerConfigurator $container): void {
     $services->alias(ContentMediaUsageLookup::class, DoctrineContentMediaUsageLookup::class);
     $services->alias(PageSectionUsageLookup::class, DoctrinePageSectionUsageLookup::class);
     $services->alias(PublishedMediaUsageLookup::class, DoctrinePublishedMediaUsageLookup::class);
-    $services->alias(ExtensionCatalog::class, RegisteredExtensionCatalog::class);
+    $services->alias(ExtensionCatalog::class, CompositeExtensionCatalog::class);
+    $services->alias(ExtensionBundleRegistry::class, DoctrineExtensionBundleRegistry::class);
+    $services->alias(ExtensionInstallTransaction::class, DoctrineExtensionInstallTransaction::class);
+    $services->set(InstallDeclarativeExtension::class)->arg('$trusted', service(RegisteredExtensionCatalog::class));
     $services->alias(PagePublishedHookBus::class, SynchronousPagePublishedHookBus::class);
-    $services->alias(ThemeCatalog::class, BuiltInThemeCatalog::class);
+    $services->alias(ThemeCatalog::class, CompositeThemeCatalog::class);
+    $services->alias(InstalledThemeRepository::class, DoctrineInstalledThemeRepository::class);
+    $services->set(InstallTheme::class)->arg('$builtInThemes', service(BuiltInThemeCatalog::class));
+    $services->alias(RemoteThemeCatalogSource::class, HttpsRemoteThemeCatalogSource::class);
+    $services->set(HttpsRemoteThemeCatalogSource::class)
+        ->arg('$url', env('default::CMS_THEME_CATALOG_URL'))
+        ->arg('$sha256', env('default::CMS_THEME_CATALOG_SHA256'));
+    $services->alias(RemoteExtensionCatalogSource::class, HttpsRemoteExtensionCatalogSource::class);
+    $services->set(HttpsRemoteExtensionCatalogSource::class)
+        ->arg('$url', env('default::CMS_EXTENSION_CATALOG_URL'))
+        ->arg('$sha256', env('default::CMS_EXTENSION_CATALOG_SHA256'));
     $services->alias(ReusableSectionRepository::class, DoctrineReusableSectionRepository::class);
     $services->set(RegisteredExtensionCatalog::class)
         ->arg('$providers', tagged_iterator('cms.extension'));

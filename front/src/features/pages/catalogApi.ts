@@ -2,6 +2,9 @@ import type { components } from '../../api/schema'
 import { apiFetch, readApiError } from '../../api/http'
 
 export type Theme = components['schemas']['Theme']
+export type InstallThemeRequest = components['schemas']['InstallThemeRequest']
+export type RemoteThemeCatalogResponse = components['schemas']['RemoteThemeCatalogResponse']
+export type RemoteThemeInstallRequest = components['schemas']['RemoteThemeInstallRequest']
 export type ReusableSection = components['schemas']['ReusableSection']
 export type ReusableSectionUsage = components['schemas']['ReusableSectionUsage']
 export type ReusableSectionUsageCollection = components['schemas']['ReusableSectionUsageCollection']
@@ -12,10 +15,52 @@ type UpdateReusableSectionRequest = components['schemas']['UpdateReusableSection
 
 export class ReusableSectionConflict extends Error {}
 
+export class ThemeInstallError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
+export class RemoteThemeCatalogError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
+
 export async function getThemes(signal?: AbortSignal): Promise<Theme[]> {
   const response = await apiFetch('/api/v1/admin/themes', { signal })
   if (!response.ok) throw new Error(await readApiError(response))
   return ((await response.json()) as components['schemas']['ThemeCollection']).items
+}
+
+export async function installTheme(manifest: InstallThemeRequest, signal?: AbortSignal): Promise<Theme> {
+  const response = await apiFetch('/api/v1/admin/themes/install', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(manifest),
+    signal,
+  })
+  if (!response.ok) throw new ThemeInstallError(await readApiError(response), response.status)
+  return (await response.json()) as Theme
+}
+
+const remoteThemeCatalogUrl = '/api/v1/admin/themes/remote'
+
+export async function getRemoteThemeCatalog(signal?: AbortSignal): Promise<RemoteThemeCatalogResponse> {
+  const response = await apiFetch(remoteThemeCatalogUrl, { signal })
+  if (!response.ok) throw new RemoteThemeCatalogError(await readApiError(response), response.status)
+  return (await response.json()) as RemoteThemeCatalogResponse
+}
+
+export async function installRemoteTheme(request: RemoteThemeInstallRequest, signal?: AbortSignal): Promise<Theme> {
+  const response = await apiFetch(remoteThemeCatalogUrl, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(request),
+    signal,
+  })
+  if (!response.ok) throw new RemoteThemeCatalogError(await readApiError(response), response.status)
+  return (await response.json()) as Theme
 }
 
 export async function getReusableSections(signal?: AbortSignal): Promise<ReusableSection[]> {

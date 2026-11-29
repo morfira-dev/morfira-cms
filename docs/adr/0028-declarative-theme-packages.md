@@ -12,6 +12,8 @@ Uploaded Twig/PHP themes and arbitrary stored template paths are prohibited. A d
 ## Consequences
 Theme installation requires deployment, while editor selection stays safe and portable. Headless clients continue receiving layout identifiers.
 
+[ADR 0041](0041-immutable-installed-theme-palettes.md) adds a Studio installation path for immutable data-only palettes.
+
 ## Migration impact
 The existing Morfira manifest preserves all stored identifiers.
 

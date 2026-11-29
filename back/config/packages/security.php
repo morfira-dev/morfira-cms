@@ -43,6 +43,8 @@ return static function (ContainerConfigurator $container): void {
             ['path' => '^/api/v1/admin/users', 'roles' => 'ROLE_OWNER'],
             ['path' => '^/api/v1/admin/extensions', 'roles' => 'ROLE_OWNER'],
             ['path' => '^/api/v1/admin/settings$', 'roles' => 'ROLE_OWNER', 'methods' => ['PUT']],
+            ['path' => '^/api/v1/admin/themes/install$', 'roles' => 'ROLE_OWNER', 'methods' => ['POST']],
+            ['path' => '^/api/v1/admin/themes/remote$', 'roles' => 'ROLE_OWNER'],
             ['path' => '^/api/v1/admin', 'roles' => 'ROLE_EDITOR'],
             ['path' => '^/_preview', 'roles' => 'ROLE_EDITOR'],
         ],
