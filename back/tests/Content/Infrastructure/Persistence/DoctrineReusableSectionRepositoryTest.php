@@ -8,6 +8,11 @@ use Cms\Content\Application\ManageReusableSections;
 use Cms\Content\Domain\ReusableSectionConflict;
 use Cms\Content\Infrastructure\Persistence\DoctrineReusableSectionRepository;
 use Doctrine\DBAL\DriverManager;
+use Doctrine\DBAL\Schema\Schema;
+use Doctrine\Migrations\Configuration\Connection\ExistingConnection;
+use Doctrine\Migrations\Configuration\Migration\ConfigurationArray;
+use Doctrine\Migrations\DependencyFactory;
+use Doctrine\Migrations\Version\Version;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
 use PHPUnit\Framework\TestCase;
 
@@ -40,18 +45,35 @@ final class DoctrineReusableSectionRepositoryTest extends TestCase
             'created_at' => '2026-11-23 10:00:00.000000', 'updated_at' => '2026-11-23 10:00:00.000000',
         ]);
 
+        $config = new ConfigurationArray(['migrations_paths' => ['Cms\\Migrations' => dirname(__DIR__, 4) . '/migrations']]);
+        $migrations = DependencyFactory::fromConnection($config, new ExistingConnection($connection))->getMigrationRepository();
+        $migration = $migrations->getMigration(new Version('Cms\\Migrations\\Version20261129120000'))->getMigration();
+        $migration->up(new Schema());
+        foreach ($migration->getSql() as $query) {
+            $connection->executeStatement($query->getStatement());
+        }
+
         $sections = new ManageReusableSections(new DoctrineReusableSectionRepository($connection));
         $legacy = $sections->get($legacyId);
         self::assertNull($legacy['locale']);
         self::assertSame($legacyId, $legacy['translationGroupId']);
         self::assertSame(3, $legacy['version']);
+        self::assertArrayNotHasKey('autoSyncLinkedDrafts', $legacy);
+        $sections->update($legacyId, 'Legacy section', $blocks, 3, true);
+        self::assertArrayHasKey('autoSyncLinkedDrafts', $sections->get($legacyId));
         $translated = $sections->create('Section in Russian', $blocks, 'ru-RU', $legacyId);
-        $sections->update($translated['id'], 'Updated section in Russian', $blocks, 1);
+        self::assertArrayNotHasKey('autoSyncLinkedDrafts', $translated);
+        $sections->update($translated['id'], 'Updated section in Russian', $blocks, 1, true);
+        $sections->update($translated['id'], 'Renamed section in Russian', $blocks, 2);
         $updated = $sections->get($translated['id']);
         self::assertSame('ru-RU', $updated['locale']);
         self::assertSame($legacyId, $updated['translationGroupId']);
-        self::assertSame(2, $updated['version']);
-        self::assertSame(3, $sections->get($legacyId)['version']);
+        self::assertSame(3, $updated['version']);
+        self::assertArrayHasKey('autoSyncLinkedDrafts', $updated);
+        $sections->update($translated['id'], 'Renamed section in Russian', $blocks, 3, false);
+        self::assertArrayNotHasKey('autoSyncLinkedDrafts', $sections->get($translated['id']));
+        self::assertArrayHasKey('autoSyncLinkedDrafts', $sections->get($legacyId));
+        self::assertSame(4, $sections->get($legacyId)['version']);
 
         $this->expectException(ReusableSectionConflict::class);
         $sections->create('Another section in Russian', $blocks, 'ru-RU', $legacyId);

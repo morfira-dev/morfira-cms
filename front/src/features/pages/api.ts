@@ -1,5 +1,6 @@
 import type { components } from '../../api/schema'
 import { apiFetch, readApiError } from '../../api/http'
+import { readPagePublicationError } from '../publishing/pageApprovalError'
 
 type PageCollection = components['schemas']['PageCollection']
 export type PageBlock = components['schemas']['PageBlock']
@@ -62,7 +63,7 @@ export async function publishPage(id: string, version: number): Promise<Publishe
   })
 
   if (!response.ok) {
-    throw new Error(await readApiError(response))
+    throw await readPagePublicationError(response)
   }
 
   return (await response.json()) as PublishedPage

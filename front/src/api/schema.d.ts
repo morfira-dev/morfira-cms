@@ -562,6 +562,43 @@ export interface paths {
         patch: operations["decidePageReview"];
         trace?: never;
     };
+    "/api/v1/admin/page-reviews/{id}/publish": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** Publish the exact saved revision of an approved page review as an owner */
+        post: operations["publishApprovedPageReview"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/page-reviews/{id}/schedule": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Schedule publication of the exact revision of an approved page review
+         * @description Owner-only operation. Replaces the existing publication schedule for this page.
+         */
+        put: operations["scheduleApprovedPageReview"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/_preview/page-reviews/{id}": {
         parameters: {
             query?: never;
@@ -653,6 +690,40 @@ export interface paths {
         post: operations["publishPage"];
         /** Remove the active public page route while preserving snapshots */
         delete: operations["unpublishPage"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/pages/{id}/publication-history": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List immutable publication snapshots for a page */
+        get: operations["listPagePublicationHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/page-publication-schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List the latest publication schedule for each page */
+        get: operations["listPagePublicationSchedules"];
+        put?: never;
+        post?: never;
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -1313,12 +1384,16 @@ export interface components {
             version: number;
             /** Format: date-time */
             updatedAt: string;
+            /** @description Require approval of the exact saved revision for direct and scheduled page publication. */
+            requirePageApproval: boolean;
         };
         UpdateSiteSettingsRequest: {
             siteName: string;
             defaultLocale: string;
             timezone: string;
             version: number;
+            /** @description The saved value is preserved when omitted. */
+            requirePageApproval?: boolean;
         };
         AuthenticatedUser: {
             /** Format: uuid */
@@ -1923,6 +1998,8 @@ export interface components {
             locale: components["schemas"]["Locale"] | null;
             /** Format: uuid */
             translationGroupId: string;
+            /** @description Automatic synchronization on save is enabled. Omission means off. */
+            autoSyncLinkedDrafts?: boolean;
         };
         ReusableSectionCollection: {
             items: components["schemas"]["ReusableSection"][];
@@ -1941,6 +2018,45 @@ export interface components {
             name: string;
             blocks: components["schemas"]["PageBlock"][];
             version: number;
+            /** @description Save the section's automatic synchronization policy. Omission preserves the saved policy. */
+            autoSyncLinkedDrafts?: boolean;
+            /** @description Configure the draft refresh batch. When this object is omitted, the saved policy applies. */
+            syncLinkedDrafts?: {
+                /**
+                 * @description Run one batch explicitly or use the section's saved policy.
+                 * @default once
+                 * @enum {string}
+                 */
+                mode: "once" | "inherit";
+                /**
+                 * Format: uuid
+                 * @description Exclude the draft currently open in the editor.
+                 */
+                excludePageId?: string;
+            };
+        };
+        UpdateReusableSectionResponse: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            blocks: components["schemas"]["PageBlock"][];
+            version: number;
+            /** Format: date-time */
+            createdAt: string;
+            /** Format: date-time */
+            updatedAt: string;
+            locale: components["schemas"]["Locale"] | null;
+            /** Format: uuid */
+            translationGroupId: string;
+            /** @description Automatic synchronization on save is enabled. Omission means off. */
+            autoSyncLinkedDrafts?: boolean;
+            draftSync?: {
+                items: components["schemas"]["RefreshReusableSectionResult"][];
+                /** @description More linked drafts were outside this batch. */
+                hasMore: boolean;
+                /** @description The section was saved, but the refresh did not finish or was superseded. */
+                interrupted?: boolean;
+            };
         };
         ReusableSectionUsage: {
             /** Format: uuid */
@@ -1985,6 +2101,13 @@ export interface components {
              */
             scheduledAt: string;
         };
+        SchedulePageReviewRequest: {
+            /**
+             * Format: date-time
+             * @description Future RFC 3339 publication time. It is normalized to UTC.
+             */
+            scheduledAt: string;
+        };
         PublicationSchedule: {
             /** Format: uuid */
             id: string;
@@ -2002,6 +2125,42 @@ export interface components {
             createdAt: string;
             /** Format: date-time */
             updatedAt: string;
+            /**
+             * Format: uuid
+             * @description The approved page review if the schedule was created from a review.
+             */
+            pageReviewId?: string;
+        };
+        PagePublicationHistoryItem: {
+            /** Format: uuid */
+            snapshotId: string;
+            sourceRevision: number;
+            title: string;
+            locale: components["schemas"]["Locale"];
+            /**
+             * Format: uri-reference
+             * @description Recorded public path. The current route is identified by active.
+             */
+            url: string;
+            /**
+             * Format: date-time
+             * @description Time when this immutable snapshot was first published.
+             */
+            publishedAt: string;
+            active: boolean;
+        };
+        PagePublicationHistoryCollection: {
+            items: components["schemas"]["PagePublicationHistoryItem"][];
+            hasMore: boolean;
+        };
+        PagePublicationScheduleCollection: {
+            items: components["schemas"]["PublicationSchedule"][];
+            hasMore: boolean;
+        };
+        PagePublicationConflict: {
+            error: string;
+            /** @enum {string} */
+            code?: "page_approval_required";
         };
         Error: {
             error: string;
@@ -3045,13 +3204,13 @@ export interface operations {
             };
         };
         responses: {
-            /** @description Section revised. */
+            /** @description Section revised, with a draft synchronization report when requested. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["ReusableSection"];
+                    "application/json": components["schemas"]["UpdateReusableSectionResponse"];
                 };
             };
             /** @description Section not found. */
@@ -3063,6 +3222,13 @@ export interface operations {
             };
             /** @description Stale version or name conflict. */
             409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid section content or synchronization options. */
+            422: {
                 headers: {
                     [name: string]: unknown;
                 };
@@ -3919,6 +4085,130 @@ export interface operations {
             };
         };
     };
+    publishApprovedPageReview: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Session-bound token obtained from `/api/v1/auth/csrf`. */
+                "X-CSRF-Token": components["parameters"]["CsrfTokenHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The active published snapshot of the reviewed revision. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublishedPage"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Owner role and a valid CSRF token are required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Review identifier is invalid or the review or saved revision was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Review is not approved */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Unexpected request body or unsupported publication content. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    scheduleApprovedPageReview: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Session-bound token obtained from `/api/v1/auth/csrf`. */
+                "X-CSRF-Token": components["parameters"]["CsrfTokenHeader"];
+            };
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SchedulePageReviewRequest"];
+            };
+        };
+        responses: {
+            /** @description Pending publication schedule for the approved revision. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PublicationSchedule"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Owner role and a valid CSRF token are required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Review identifier is invalid or the review or saved revision was not found. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description The review is not approved. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid request body or publication date. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
     previewPageReview: {
         parameters: {
             query?: never;
@@ -4123,13 +4413,13 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description Stale version or public slug collision. */
+            /** @description Stale version, newer active revision, public slug collision, or approval required for this page revision. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["PagePublicationConflict"];
                 };
             };
             /** @description Invalid publication request. */
@@ -4174,6 +4464,101 @@ export interface operations {
                 };
             };
             /** @description Invalid page identifier. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listPagePublicationHistory: {
+        parameters: {
+            query?: {
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path: {
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The active snapshot first, then previous snapshots ordered by first publication time descending and snapshot ID ascending. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PagePublicationHistoryCollection"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Editor role required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid page identifier or pagination. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listPagePublicationSchedules: {
+        parameters: {
+            query?: {
+                status?: "pending" | "completed" | "failed" | "cancelled";
+                limit?: number;
+                offset?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Page schedules sorted by scheduled time and schedule ID, ascending. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PagePublicationScheduleCollection"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Editor role required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Invalid status or pagination filter. */
             422: {
                 headers: {
                     [name: string]: unknown;
@@ -4251,13 +4636,13 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /** @description The requested source version is stale. */
+            /** @description The requested source version is stale or requires approval. */
             409: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["PagePublicationConflict"];
                 };
             };
             /** @description Invalid version or publication date. */

@@ -1,8 +1,16 @@
 import type { components } from '../../api/schema'
 import { apiFetch, readApiError } from '../../api/http'
+import type { PublicationSchedule } from '../publishing/api'
+import type { PublishedPage } from './api'
 
 export type PageReview = components['schemas']['PageReview']
 export type DecidePageReview = components['schemas']['DecidePageReviewRequest']
+
+export class PublishPageReviewError extends Error {
+  constructor(message: string, readonly status: number) {
+    super(message)
+  }
+}
 
 export async function getPageReviews(
   filters: { status?: PageReview['status']; pageId?: string; limit?: number },
@@ -38,4 +46,22 @@ export async function decidePageReview(reviewId: string, payload: DecidePageRevi
   })
   if (!response.ok) throw new Error(await readApiError(response))
   return (await response.json()) as PageReview
+}
+
+export async function publishPageReview(reviewId: string, signal?: AbortSignal): Promise<PublishedPage> {
+  const response = await apiFetch(`/api/v1/admin/page-reviews/${encodeURIComponent(reviewId)}/publish`, { method: 'POST', signal })
+  if (!response.ok) throw new PublishPageReviewError(await readApiError(response), response.status)
+  return (await response.json()) as PublishedPage
+}
+
+export async function schedulePageReview(reviewId: string, scheduledAt: string, signal?: AbortSignal): Promise<PublicationSchedule> {
+  const payload: components['schemas']['SchedulePageReviewRequest'] = { scheduledAt }
+  const response = await apiFetch(`/api/v1/admin/page-reviews/${encodeURIComponent(reviewId)}/schedule`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(payload),
+    signal,
+  })
+  if (!response.ok) throw new Error(await readApiError(response))
+  return (await response.json()) as PublicationSchedule
 }

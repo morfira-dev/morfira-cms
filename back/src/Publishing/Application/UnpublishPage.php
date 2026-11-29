@@ -31,7 +31,7 @@ final readonly class UnpublishPage
         $this->published->unpublish($id->value);
         $schedule = $this->schedules->find(PublicationTarget::Page, $id->value);
         if ($schedule?->status === PublicationScheduleStatus::Pending) {
-            $this->schedules->save($schedule->cancel(new \DateTimeImmutable('now', new \DateTimeZone('UTC'))));
+            $this->schedules->transitionPending($schedule, $schedule->cancel(new \DateTimeImmutable('now', new \DateTimeZone('UTC'))));
         }
     }
 }

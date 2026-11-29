@@ -4,12 +4,15 @@ declare(strict_types=1);
 
 namespace Cms\Publishing\Infrastructure\Persistence;
 
+use Cms\Publishing\Domain\NewerPageRevisionAlreadyPublished;
+use Cms\Publishing\Domain\PagePublicationHistoryEntry;
 use Cms\Publishing\Domain\PublishedPage;
 use Cms\Publishing\Domain\PublishedPageRepository;
 use Cms\Publishing\Domain\PublishedRedirect;
 use Cms\Publishing\Domain\PublishedSlugAlreadyExists;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\Exception\UniqueConstraintViolationException;
+use Doctrine\DBAL\ParameterType;
 
 final readonly class DoctrinePublishedPageRepository implements PublishedPageRepository
 {
@@ -17,17 +20,17 @@ final readonly class DoctrinePublishedPageRepository implements PublishedPageRep
     {
     }
 
-    public function publish(PublishedPage $page): PublishedPage
+    public function publish(PublishedPage $page, bool $rejectOlderThanActive = false): PublishedPage
     {
         $existing = $this->findByRevision($page->pageId, $page->sourceRevision);
 
         if ($existing !== null) {
-            $this->activate($existing);
+            $this->activate($existing, $rejectOlderThanActive);
             return $existing;
         }
 
         try {
-            $this->connection->transactional(function (Connection $connection) use ($page): void {
+            $this->connection->transactional(function (Connection $connection) use ($page, $rejectOlderThanActive): void {
                 $connection->insert('published_page_snapshots', [
                     'id' => $page->snapshotId,
                     'page_id' => $page->pageId,
@@ -42,7 +45,7 @@ final readonly class DoctrinePublishedPageRepository implements PublishedPageRep
                     'translation_group_id' => $page->resolvedTranslationGroupId(),
                     'public_path' => $page->resolvedPublicPath(),
                 ]);
-                $this->activateUsing($connection, $page);
+                $this->activateUsing($connection, $page, $rejectOlderThanActive);
             });
         } catch (UniqueConstraintViolationException) {
             $existing = $this->findByRevision($page->pageId, $page->sourceRevision);
@@ -51,7 +54,7 @@ final readonly class DoctrinePublishedPageRepository implements PublishedPageRep
                 throw new PublishedSlugAlreadyExists($page->resolvedPublicPath());
             }
 
-            $this->activate($existing);
+            $this->activate($existing, $rejectOlderThanActive);
             return $existing;
         }
 
@@ -89,6 +92,29 @@ WHERE redirect.source_slug = ?
 SQL, [$slug]);
 
         return $row === false ? null : $this->hydrate($row);
+    }
+
+    public function history(string $pageId, int $limit, int $offset): array
+    {
+        $rows = $this->connection->fetchAllAssociative(<<<'SQL'
+SELECT snapshot.id, snapshot.source_revision, snapshot.title, snapshot.locale, snapshot.public_path, snapshot.published_at,
+       CASE WHEN route.snapshot_id IS NULL THEN 0 ELSE 1 END AS is_active
+FROM published_page_snapshots snapshot
+LEFT JOIN published_page_routes route ON route.page_id = snapshot.page_id AND route.snapshot_id = snapshot.id
+WHERE snapshot.page_id = ?
+ORDER BY is_active DESC, snapshot.published_at DESC, snapshot.id ASC
+LIMIT ? OFFSET ?
+SQL, [$pageId, $limit, $offset], [ParameterType::STRING, ParameterType::INTEGER, ParameterType::INTEGER]);
+
+        return array_map(static fn (array $row): PagePublicationHistoryEntry => new PagePublicationHistoryEntry(
+            self::stringValue($row, 'id'),
+            self::intValue($row, 'source_revision'),
+            self::stringValue($row, 'title'),
+            self::stringValue($row, 'locale'),
+            self::stringValue($row, 'public_path'),
+            new \DateTimeImmutable(self::stringValue($row, 'published_at'), new \DateTimeZone('UTC')),
+            self::intValue($row, 'is_active') === 1,
+        ), $rows);
     }
 
     public function redirectsForPage(string $pageId): array
@@ -172,23 +198,37 @@ SQL, [$translationGroupId]);
         return $row === false ? null : $this->hydrate($row);
     }
 
-    private function activate(PublishedPage $page): void
+    private function activate(PublishedPage $page, bool $rejectOlderThanActive): void
     {
         try {
-            $this->connection->transactional(function (Connection $connection) use ($page): void {
-                $this->activateUsing($connection, $page);
+            $this->connection->transactional(function (Connection $connection) use ($page, $rejectOlderThanActive): void {
+                $this->activateUsing($connection, $page, $rejectOlderThanActive);
             });
         } catch (UniqueConstraintViolationException) {
             throw new PublishedSlugAlreadyExists($page->resolvedPublicPath());
         }
     }
 
-    private function activateUsing(Connection $connection, PublishedPage $page): void
+    private function activateUsing(Connection $connection, PublishedPage $page, bool $rejectOlderThanActive): void
     {
-        $previousSlug = $connection->fetchOne(
-            'SELECT slug FROM published_page_routes WHERE page_id = ? FOR UPDATE',
+        $activeRoute = $connection->fetchAssociative(
+            'SELECT slug, snapshot_id FROM published_page_routes WHERE page_id = ? FOR UPDATE',
             [$page->pageId],
         );
+        $previousSlug = $activeRoute === false ? null : self::stringValue($activeRoute, 'slug');
+        if ($rejectOlderThanActive && $activeRoute !== false) {
+            $activeSnapshotId = self::stringValue($activeRoute, 'snapshot_id');
+            if ($activeSnapshotId === $page->snapshotId) {
+                return;
+            }
+            $activeSnapshot = $connection->fetchAssociative(
+                'SELECT source_revision FROM published_page_snapshots WHERE id = ?',
+                [$activeSnapshotId],
+            );
+            if ($activeSnapshot !== false && self::intValue($activeSnapshot, 'source_revision') > $page->sourceRevision) {
+                throw new NewerPageRevisionAlreadyPublished();
+            }
+        }
         $redirectOwner = $connection->fetchOne(
             'SELECT page_id FROM published_page_redirects WHERE source_slug = ? FOR UPDATE',
             [$page->resolvedPublicPath()],

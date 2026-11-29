@@ -22,14 +22,15 @@ final readonly class DoctrinePublicationScheduleRepository implements Publicatio
         $this->connection->executeStatement(<<<'SQL'
 INSERT INTO publishing_schedules (
     id, target_type, target_id, source_version, scheduled_at, status,
-    failure_reason, created_at, updated_at
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+    failure_reason, created_at, updated_at, page_review_id
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
 ON DUPLICATE KEY UPDATE
     source_version = VALUES(source_version),
     scheduled_at = VALUES(scheduled_at),
     status = VALUES(status),
     failure_reason = VALUES(failure_reason),
-    updated_at = VALUES(updated_at)
+    updated_at = VALUES(updated_at),
+    page_review_id = VALUES(page_review_id)
 SQL, [
             $schedule->id,
             $schedule->target->value,
@@ -40,6 +41,20 @@ SQL, [
             $schedule->failureReason,
             self::date($schedule->createdAt),
             self::date($schedule->updatedAt),
+            $schedule->pageReviewId,
+        ]);
+    }
+
+    public function transitionPending(PublicationSchedule $pending, PublicationSchedule $transition): bool
+    {
+        return 1 === $this->connection->update('publishing_schedules', [
+            'status' => $transition->status->value,
+            'failure_reason' => $transition->failureReason,
+            'updated_at' => self::date($transition->updatedAt),
+        ], [
+            'id' => $pending->id,
+            'status' => PublicationScheduleStatus::Pending->value,
+            'updated_at' => self::date($pending->updatedAt),
         ]);
     }
 
@@ -51,6 +66,24 @@ SQL, [
         );
 
         return $row === false ? null : $this->hydrate($row);
+    }
+
+    public function list(PublicationTarget $target, ?PublicationScheduleStatus $status, int $limit, int $offset): array
+    {
+        $query = $this->connection->createQueryBuilder()
+            ->select('*')
+            ->from('publishing_schedules')
+            ->where('target_type = :target')
+            ->setParameter('target', $target->value)
+            ->orderBy('scheduled_at', 'ASC')
+            ->addOrderBy('id', 'ASC')
+            ->setMaxResults($limit)
+            ->setFirstResult($offset);
+        if ($status !== null) {
+            $query->andWhere('status = :status')->setParameter('status', $status->value);
+        }
+
+        return array_map($this->hydrate(...), $query->executeQuery()->fetchAllAssociative());
     }
 
     public function due(\DateTimeImmutable $now, int $limit): array
@@ -77,6 +110,7 @@ SQL, [
             self::nullableString($row, 'failure_reason'),
             self::dateTime($row, 'created_at'),
             self::dateTime($row, 'updated_at'),
+            self::nullableString($row, 'page_review_id'),
         );
     }
 

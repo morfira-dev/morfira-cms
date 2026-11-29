@@ -7,6 +7,8 @@ export type ReusableSectionUsage = components['schemas']['ReusableSectionUsage']
 export type ReusableSectionUsageCollection = components['schemas']['ReusableSectionUsageCollection']
 export type RefreshReusableSectionRequest = components['schemas']['RefreshReusableSectionRequest']
 export type RefreshReusableSectionResult = components['schemas']['RefreshReusableSectionResult']
+export type UpdateReusableSectionResponse = components['schemas']['UpdateReusableSectionResponse']
+type UpdateReusableSectionRequest = components['schemas']['UpdateReusableSectionRequest']
 
 export class ReusableSectionConflict extends Error {}
 
@@ -33,18 +35,29 @@ export async function createReusableSection(section: components['schemas']['Crea
   return (await response.json()) as ReusableSection
 }
 
-export async function updateReusableSection(section: ReusableSection, blocks: ReusableSection['blocks'], signal?: AbortSignal): Promise<ReusableSection> {
+export async function updateReusableSection(
+  section: ReusableSection,
+  blocks: ReusableSection['blocks'],
+  signal?: AbortSignal,
+  options: Pick<UpdateReusableSectionRequest, 'syncLinkedDrafts' | 'autoSyncLinkedDrafts'> = {},
+): Promise<UpdateReusableSectionResponse> {
+  const payload: UpdateReusableSectionRequest = {
+    name: section.name,
+    version: section.version,
+    blocks,
+    ...options,
+  }
   const response = await apiFetch(`/api/v1/admin/sections/${section.id}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name: section.name, version: section.version, blocks }),
+    body: JSON.stringify(payload),
     signal,
   })
   if (response.status === 409 || response.status === 404) {
     throw new ReusableSectionConflict(await readApiError(response))
   }
   if (!response.ok) throw new Error(await readApiError(response))
-  return (await response.json()) as ReusableSection
+  return (await response.json()) as UpdateReusableSectionResponse
 }
 
 export async function deleteReusableSection(id: string, signal?: AbortSignal): Promise<void> {

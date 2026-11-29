@@ -15,6 +15,8 @@ use Cms\Publishing\Application\AddPageRedirect;
 use Cms\Publishing\Application\RemovePageRedirect;
 use Cms\Publishing\Domain\PublishedPageNotActive;
 use Cms\Publishing\Domain\PublishedSlugAlreadyExists;
+use Cms\Publishing\Domain\NewerPageRevisionAlreadyPublished;
+use Cms\Publishing\Domain\PagePublicationRequiresApproval;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\RedirectResponse;
 use Symfony\Component\HttpFoundation\Response;
@@ -46,7 +48,9 @@ final readonly class PublishingApiController
             $published = ($this->publishPage)($id, $version);
         } catch (PageNotFound) {
             return new JsonResponse(['error' => 'Page not found.'], 404);
-        } catch (PageVersionConflict|PublishedSlugAlreadyExists $exception) {
+        } catch (PagePublicationRequiresApproval $exception) {
+            return new JsonResponse(['error' => $exception->getMessage(), 'code' => PagePublicationRequiresApproval::ERROR_CODE], 409);
+        } catch (PageVersionConflict|PublishedSlugAlreadyExists|NewerPageRevisionAlreadyPublished $exception) {
             return new JsonResponse(['error' => $exception->getMessage()], 409);
         } catch (\InvalidArgumentException $exception) {
             return new JsonResponse(['error' => $exception->getMessage()], 422);

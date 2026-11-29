@@ -74,6 +74,7 @@ final readonly class DoctrineReusableSectionRepository implements ReusableSectio
             'updated_at' => $section->updatedAt->format('Y-m-d H:i:s.u'),
             'locale' => $section->locale,
             'translation_group_id' => $section->translationGroupId,
+            'auto_sync_linked_drafts' => $section->autoSyncLinkedDrafts ? 1 : 0,
         ];
     }
 
@@ -101,6 +102,7 @@ final readonly class DoctrineReusableSectionRepository implements ReusableSectio
             new \DateTimeImmutable(self::stringValue($row, 'updated_at'), new \DateTimeZone('UTC')),
             self::nullableStringValue($row, 'locale'),
             self::nullableStringValue($row, 'translation_group_id'),
+            self::intValue($row, 'auto_sync_linked_drafts') !== 0,
         );
     }
 

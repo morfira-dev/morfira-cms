@@ -12,6 +12,7 @@ use Cms\Publishing\Application\CancelPublicationSchedule;
 use Cms\Publishing\Application\GetPublicationSchedule;
 use Cms\Publishing\Application\PlanEntryPublication;
 use Cms\Publishing\Application\PlanPagePublication;
+use Cms\Publishing\Domain\PagePublicationRequiresApproval;
 use Cms\Publishing\Domain\PublicationTarget;
 use Symfony\Component\HttpFoundation\JsonResponse;
 use Symfony\Component\HttpFoundation\Request;
@@ -84,10 +85,12 @@ final readonly class PublicationScheduleController
         }
 
         try {
-            $date = self::parseDate($scheduledAt);
+            $date = PublicationScheduleDate::parse($scheduledAt);
             return new JsonResponse($planner($id, $sourceVersion, $date)->toArray());
         } catch (PageNotFound|EntryNotFound) {
             return new JsonResponse(['error' => 'Draft not found.'], 404);
+        } catch (PagePublicationRequiresApproval $exception) {
+            return new JsonResponse(['error' => $exception->getMessage(), 'code' => PagePublicationRequiresApproval::ERROR_CODE], 409);
         } catch (PageVersionConflict|EntryVersionConflict $exception) {
             return new JsonResponse(['error' => $exception->getMessage()], 409);
         } catch (\InvalidArgumentException $exception) {
@@ -106,16 +109,5 @@ final readonly class PublicationScheduleController
         return $schedule === null
             ? new JsonResponse(['error' => 'Publication schedule not found.'], 404)
             : new JsonResponse($schedule->toArray());
-    }
-
-    private static function parseDate(string $value): \DateTimeImmutable
-    {
-        $date = \DateTimeImmutable::createFromFormat(DATE_RFC3339_EXTENDED, $value)
-            ?: \DateTimeImmutable::createFromFormat(DATE_RFC3339, $value);
-        if ($date === false) {
-            throw new \InvalidArgumentException('scheduledAt must be an RFC 3339 date-time with a timezone.');
-        }
-
-        return $date->setTimezone(new \DateTimeZone('UTC'));
     }
 }

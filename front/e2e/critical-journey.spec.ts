@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
-import { expect, test } from '@playwright/test'
+import { expect, test, type Locator, type Request as BrowserRequest } from '@playwright/test'
 import type { components } from '../src/api/schema'
 
 test.setTimeout(120_000)
@@ -433,6 +433,145 @@ test('owner creates, edits and publishes a page through the production surface',
     await expectPublicVersion(selected, oldHeading, newHeading)
     await publishDraft(updated)
     await expectPublicVersion(updated, newHeading, oldHeading)
+
+    await test.step('saves a library section and syncs other linked drafts', async () => {
+      const syncedHeading = 'Synced shared promotion'
+      await publishDraft(unselected)
+      const copy = await page.request.post('/api/v1/admin/pages', {
+        headers,
+        data: { title: 'Independent section copy', slug: 'independent-section-copy', locale: 'en' },
+      })
+      expect(copy.status()).toBe(201)
+      const independent = await saveDraft(await copy.json() as Draft, {
+        blocks: [{ id: randomUUID(), type: 'hero', data: { heading: oldHeading } }],
+      })
+
+      const source = await page.context().newPage()
+      try {
+        await source.goto(`/admin/pages?draft=${updated.id}`)
+        const sourceHeading = source.getByRole('textbox', { name: 'Заголовок блока', exact: true })
+        const publishSource = source.getByRole('button', { name: 'Опубликовать', exact: true })
+        const sectionRow = source.getByRole('group', { name, exact: true })
+        const sync = sectionRow.getByRole('button', { name: 'Сохранить секцию и обновить связанные черновики', exact: true })
+        const replace = sectionRow.getByRole('button', { name: 'Заменить секцию блоками страницы', exact: true })
+        const autoSync = sectionRow.getByLabel('Обновлять связанные черновики при сохранении секции', { exact: true })
+        async function saveSectionFromCanvas(action: Locator) {
+          source.once('dialog', (dialog) => dialog.accept())
+          const [response] = await Promise.all([
+            source.waitForResponse((candidate) => candidate.url().endsWith(`/api/v1/admin/sections/${sectionId}`)
+              && candidate.request().method() === 'PUT'),
+            action.click(),
+          ])
+          expect(response.status()).toBe(200)
+          return response
+        }
+        await expect(sourceHeading).toHaveValue(newHeading)
+        await sourceHeading.fill(syncedHeading)
+        await expect(publishSource).toBeDisabled()
+        await expect(autoSync).not.toBeChecked()
+        const syncResponse = await saveSectionFromCanvas(sync)
+        expect(syncResponse.request().postDataJSON()).toMatchObject({
+          version: sectionVersion,
+          syncLinkedDrafts: { mode: 'once', excludePageId: updated.id },
+          blocks: [{ type: 'hero', data: { heading: syncedHeading } }],
+        })
+        await expect(syncResponse.json()).resolves.toMatchObject({
+          id: sectionId,
+          version: sectionVersion + 1,
+          draftSync: {
+            items: expect.arrayContaining([expect.objectContaining({
+              pageId: unselected.id, status: 'updated', version: unselected.version + 1,
+            })]),
+            hasMore: false,
+          },
+        })
+        await expect(source.getByText(/Связанные черновики: обновлено [1-9]\d*, пропущено \d+\./)).toBeVisible()
+        await expect(sync).toBeEnabled()
+        await expect(sourceHeading).toHaveValue(syncedHeading)
+        await expect(publishSource).toBeDisabled()
+        await expect(getDraft(updated.id)).resolves.toEqual(updated)
+        await expect(getDraft(independent.id)).resolves.toEqual(independent)
+
+        const syncedDraft = await getDraft(unselected.id)
+        expect(syncedDraft).toMatchObject({
+          version: unselected.version + 1,
+          blocks: [{ type: 'hero', data: { heading: syncedHeading } }],
+          sectionLinks: [{ sectionId, version: sectionVersion + 1, blockIds: [syncedDraft.blocks[0].id] }],
+        })
+        await expectPublicVersion(unselected, oldHeading, syncedHeading)
+        await expectPublicVersion(updated, newHeading, syncedHeading)
+
+        await test.step('persists automatic section synchronization and uses it on later ordinary saves', async () => {
+          await expect(autoSync).not.toBeChecked()
+          await autoSync.check()
+          const enable = await saveSectionFromCanvas(replace)
+          expect(enable.request().postDataJSON()).toMatchObject({
+            autoSyncLinkedDrafts: true,
+            syncLinkedDrafts: { mode: 'inherit', excludePageId: updated.id },
+          })
+          const enabled = await enable.json() as components['schemas']['UpdateReusableSectionResponse']
+          expect(enabled).toMatchObject({ autoSyncLinkedDrafts: true })
+          await expect(replace).toBeEnabled()
+          const targetBeforeAutoSave = await getDraft(unselected.id)
+
+          await source.reload()
+          await expect(autoSync).toBeChecked()
+          await expect(sourceHeading).toHaveValue(newHeading)
+          const automaticHeading = 'Automatically synced shared promotion'
+          await sourceHeading.fill(automaticHeading)
+          const inherited = await saveSectionFromCanvas(replace)
+          const inheritedPayload = inherited.request().postDataJSON()
+          expect(inheritedPayload).toMatchObject({
+            version: enabled.version,
+            syncLinkedDrafts: { mode: 'inherit', excludePageId: updated.id },
+            blocks: [{ type: 'hero', data: { heading: automaticHeading } }],
+          })
+          expect(inheritedPayload).not.toHaveProperty('autoSyncLinkedDrafts')
+          const automaticallySaved = await inherited.json() as components['schemas']['UpdateReusableSectionResponse']
+          expect(automaticallySaved).toMatchObject({
+            version: enabled.version + 1,
+            autoSyncLinkedDrafts: true,
+            draftSync: {
+              items: expect.arrayContaining([expect.objectContaining({
+                pageId: unselected.id, status: 'updated', version: targetBeforeAutoSave.version + 1,
+              })]),
+              hasMore: false,
+            },
+          })
+          await expect(replace).toBeEnabled()
+          await expect(sourceHeading).toHaveValue(automaticHeading)
+          await expect(publishSource).toBeDisabled()
+          await expect(getDraft(updated.id)).resolves.toEqual(updated)
+          await expect(getDraft(independent.id)).resolves.toEqual(independent)
+
+          const automaticallySynced = await getDraft(unselected.id)
+          expect(automaticallySynced).toMatchObject({
+            version: targetBeforeAutoSave.version + 1,
+            blocks: [{ type: 'hero', data: { heading: automaticHeading } }],
+            sectionLinks: [{ sectionId, version: automaticallySaved.version, blockIds: [automaticallySynced.blocks[0].id] }],
+          })
+          await expectPublicVersion(unselected, oldHeading, automaticHeading)
+          await expectPublicVersion(updated, newHeading, automaticHeading)
+
+          await autoSync.uncheck()
+          await sourceHeading.fill('Library-only heading after disabling synchronization')
+          const disable = await saveSectionFromCanvas(replace)
+          expect(disable.request().postDataJSON()).toMatchObject({
+            autoSyncLinkedDrafts: false,
+            syncLinkedDrafts: { mode: 'inherit', excludePageId: updated.id },
+          })
+          const disabled = await disable.json()
+          expect(disabled).not.toHaveProperty('autoSyncLinkedDrafts')
+          expect(disabled).not.toHaveProperty('draftSync')
+          await expect(replace).toBeEnabled()
+          await source.reload()
+          await expect(autoSync).not.toBeChecked()
+          await expect(getDraft(unselected.id)).resolves.toEqual(automaticallySynced)
+        })
+      } finally {
+        await source.close()
+      }
+    })
   })
 
   await test.step('inserts and publishes the selected localized section variant', async () => {
@@ -555,7 +694,7 @@ test('owner creates, edits and publishes a page through the production surface',
     })
   })
 
-  await test.step('previews and applies an owner decision to the exact submitted page revision', async () => {
+  await test.step('previews, approves, and publishes the exact submitted page revision', async () => {
     const title = 'Editorial review target'
     const slug = 'editorial-review-target'
     const publishedHeading = 'Public edition before editorial review'
@@ -597,6 +736,7 @@ test('owner creates, edits and publishes a page through the production surface',
       headers, data: { version: baseline.version },
     })
     expect(publish.status()).toBe(200)
+    const baselinePublication = await publish.json() as components['schemas']['PublishedPage']
     const submittedVersion = baseline.version + 1
 
     const editorContext = await browser.newContext()
@@ -626,6 +766,9 @@ test('owner creates, edits and publishes a page through the production surface',
       expect(submission.request().postDataJSON()).toEqual({ revision: submittedVersion })
       const review = await submission.json() as components['schemas']['PageReview']
       expect(review).toMatchObject({ revision: submittedVersion, status: 'pending', submittedBy: editorId })
+      const reviewPublishPath = `/api/v1/admin/page-reviews/${review.id}/publish`
+      const pendingPublication = await page.request.post(reviewPublishPath, { headers })
+      expect(pendingPublication.status()).toBe(409)
       await editor.getByRole('dialog').getByRole('button', { name: 'Закрыть', exact: true }).click()
       await heading.fill(laterHeading)
       await save.click()
@@ -669,8 +812,10 @@ test('owner creates, edits and publishes a page through the production surface',
       await page.getByRole('button', { name: 'Очередь согласований', exact: true }).click()
       const queue = page.getByRole('dialog', { name: 'Очередь согласований', exact: true })
       const reviewRow = queue.getByRole('row').filter({ hasText: title })
+      const publishReview = reviewRow.getByRole('button', { name: 'Опубликовать одобренную ревизию', exact: true })
       await expect(reviewRow.getByRole('cell', { name: String(submittedVersion), exact: true })).toBeVisible()
       await expect(reviewRow.getByRole('cell', { name: 'На проверке', exact: true })).toBeVisible()
+      await expect(publishReview).toHaveCount(0)
       const previewLink = reviewRow.getByRole('link', { name: 'Предпросмотр отправленной ревизии', exact: true })
       await expect(previewLink).toHaveAttribute('href', reviewPreviewPath)
       const [previewTab] = await Promise.all([
@@ -721,9 +866,344 @@ test('owner creates, edits and publishes a page through the production surface',
         sourceRevision: baseline.version,
         blocks: [{ type: 'hero', data: { heading: publishedHeading } }],
       })
+
+      const forbiddenPublication = await editor.request.post(reviewPublishPath, {
+        headers: { 'X-CSRF-Token': editorToken },
+      })
+      expect(forbiddenPublication.status()).toBe(403)
+      const missingCsrf = await page.request.post(reviewPublishPath)
+      expect(missingCsrf.status()).toBe(403)
+
+      await publishReview.click()
+      const confirmation = queue.getByRole('group', { name: 'Подтверждение публикации' })
+      const [reviewPublication] = await Promise.all([
+        page.waitForResponse((response) => response.url().endsWith(reviewPublishPath)
+          && response.request().method() === 'POST'),
+        confirmation.getByRole('button', { name: 'Подтвердить публикацию', exact: true }).click(),
+      ])
+      expect(reviewPublication.status()).toBe(200)
+      const publication = await reviewPublication.json() as components['schemas']['PublishedPage']
+      expect(publication).toMatchObject({
+        pageId: draft.id,
+        sourceRevision: submittedVersion,
+        url: `/${slug}`,
+        blocks: [{ type: 'hero', data: { heading: submittedHeading } }],
+      })
+      await expect(queue.getByRole('alert').filter({ hasText: `Одобренная ревизия ${submittedVersion} опубликована.` }))
+        .toBeVisible()
+      await expect(queue.getByRole('link', { name: 'Открыть опубликованную страницу', exact: true }))
+        .toHaveAttribute('href', new RegExp(`${publication.url}$`))
+
+      const [currentDraft, reviewedHtml, reviewedApi] = await Promise.all([
+        page.request.get(`/api/v1/admin/pages/${draft.id}`),
+        request.get(`/${slug}`),
+        request.get(`/api/v1/content/pages/${slug}`),
+      ])
+      expect(currentDraft.status()).toBe(200)
+      await expect(currentDraft.json()).resolves.toMatchObject({
+        version: submittedVersion + 1,
+        blocks: [{ type: 'hero', data: { heading: laterHeading } }],
+      })
+      expect(reviewedHtml.status()).toBe(200)
+      const reviewedBody = await reviewedHtml.text()
+      expect(reviewedBody).toContain(submittedHeading)
+      expect(reviewedBody).not.toContain(publishedHeading)
+      expect(reviewedBody).not.toContain(laterHeading)
+      expect(reviewedApi.status()).toBe(200)
+      await expect(reviewedApi.json()).resolves.toMatchObject({
+        snapshotId: publication.snapshotId,
+        sourceRevision: submittedVersion,
+        blocks: [{ type: 'hero', data: { heading: submittedHeading } }],
+      })
+
+      const replay = await page.request.post(reviewPublishPath, { headers })
+      expect(replay.status()).toBe(200)
+      await expect(replay.json()).resolves.toEqual(publication)
+
+      const latestPublication = await page.request.post(`/api/v1/admin/pages/${draft.id}/publish`, {
+        headers, data: { version: submittedVersion + 1 },
+      })
+      expect(latestPublication.status()).toBe(200)
+      const stalePublication = await page.request.post(reviewPublishPath, { headers })
+      expect(stalePublication.status()).toBe(409)
+      const protectedApi = await request.get(`/api/v1/content/pages/${slug}`)
+      expect(protectedApi.status()).toBe(200)
+      const activePublication = await protectedApi.json() as components['schemas']['PublishedPage']
+      expect(activePublication).toMatchObject({
+        sourceRevision: submittedVersion + 1,
+        blocks: [{ type: 'hero', data: { heading: laterHeading } }],
+      })
+
+      await test.step('shows publication snapshots and preserves them after unpublishing', async () => {
+        const historyPath = `/api/v1/admin/pages/${draft.id}/publication-history`
+        const historyReads: URL[] = []
+        const trackHistoryRead = (started: BrowserRequest) => {
+          const url = new URL(started.url())
+          if (started.method() === 'GET' && url.pathname === historyPath) historyReads.push(url)
+        }
+        const snapshots = [activePublication, publication, baselinePublication].map(({ snapshotId, sourceRevision, title, locale, url }) => ({
+          snapshotId, sourceRevision, title, locale, url, publishedAt: expect.any(String),
+        }))
+        page.on('request', trackHistoryRead)
+        try {
+          await page.goto(`/admin/pages?draft=${draft.id}`)
+          const openHistory = page.getByRole('button', { name: 'История публикаций', exact: true })
+          await expect(openHistory).toBeVisible()
+          await page.waitForLoadState('networkidle')
+          expect(historyReads).toHaveLength(0)
+
+          const history = page.getByRole('dialog', { name: 'История публикаций', exact: true })
+          const openAndReadHistory = async () => {
+            const [response] = await Promise.all([
+              page.waitForResponse((result) => result.request().method() === 'GET' && new URL(result.url()).pathname === historyPath),
+              openHistory.click(),
+            ])
+            expect(response.status()).toBe(200)
+            return response
+          }
+          const firstHistory = await openAndReadHistory()
+          await expect(firstHistory.json()).resolves.toMatchObject({
+            items: snapshots.map((snapshot, index) => ({ ...snapshot, active: index === 0 })),
+            hasMore: false,
+          })
+          const currentRow = history.getByRole('row').filter({
+            has: page.getByRole('cell', { name: String(activePublication.sourceRevision), exact: true }),
+          })
+          await expect(currentRow.getByText('Действующая публикация', { exact: true })).toBeVisible()
+          for (const earlier of [publication, baselinePublication]) {
+            const earlierRow = history.getByRole('row').filter({
+              has: page.getByRole('cell', { name: String(earlier.sourceRevision), exact: true }),
+            })
+            await expect(earlierRow.getByText('Архивный снимок', { exact: true })).toBeVisible()
+          }
+          await page.waitForLoadState('networkidle')
+          expect(historyReads).toHaveLength(1)
+
+          const publicLink = history.getByRole('link', { name: 'Открыть опубликованную страницу', exact: true })
+          await expect(publicLink).toHaveCount(1)
+          await expect(publicLink).toHaveAttribute('href', new RegExp(`${activePublication.url}$`))
+          const [publishedTab] = await Promise.all([page.context().waitForEvent('page'), publicLink.click()])
+          try {
+            await expect(publishedTab.getByRole('heading', { name: laterHeading, exact: true })).toBeVisible()
+          } finally {
+            await publishedTab.close()
+          }
+
+          await history.getByRole('button', { name: 'Закрыть', exact: true }).click()
+          const unpublish = await page.request.delete(`/api/v1/admin/pages/${draft.id}/publish`, { headers })
+          expect(unpublish.status()).toBe(204)
+          const reread = await openAndReadHistory()
+          await expect(reread.json()).resolves.toMatchObject({
+            items: snapshots.map((snapshot) => ({ ...snapshot, active: false })),
+            hasMore: false,
+          })
+          await expect(history.getByText('Архивный снимок', { exact: true })).toHaveCount(3)
+          await expect(publicLink).toHaveCount(0)
+          await page.waitForLoadState('networkidle')
+          expect(historyReads).toHaveLength(2)
+          const [unpublishedHtml, unpublishedApi] = await Promise.all([
+            request.get(`/${slug}`),
+            request.get(`/api/v1/content/pages/${slug}`),
+          ])
+          expect(unpublishedHtml.status()).toBe(404)
+          expect(unpublishedApi.status()).toBe(404)
+        } finally {
+          page.off('request', trackHistoryRead)
+        }
+      })
     } finally {
       await editorContext.close()
     }
+  })
+
+  await test.step('requires approval of the exact revision under the site publication policy', async () => {
+    await page.goto('/admin/settings')
+    const setting = page.getByRole('switch', { name: 'Требовать согласование перед публикацией страниц' })
+    const saveSettings = page.getByRole('button', { name: 'Сохранить настройки', exact: true })
+    await expect(setting).toBeEnabled()
+    await expect(setting).not.toBeChecked()
+    await setting.check()
+    await saveSettings.click()
+    await expect(page.getByText('Настройки сайта сохранены.', { exact: true })).toBeVisible()
+    await page.reload()
+    await expect(setting).toBeChecked()
+
+    const csrf = await page.request.get('/api/v1/auth/csrf')
+    expect(csrf.status()).toBe(200)
+    const { token } = await csrf.json() as components['schemas']['CsrfToken']
+    const headers = { 'X-CSRF-Token': token }
+    const create = await page.request.post('/api/v1/admin/pages', {
+      headers, data: { title: 'Approval policy fixture', slug: 'approval-policy-fixture', locale: 'en' },
+    })
+    expect(create.status()).toBe(201)
+    const draft = await create.json() as components['schemas']['Page']
+    const draftPath = `/api/v1/admin/pages/${draft.id}`
+    const scheduleData = { sourceVersion: draft.version, scheduledAt: new Date(Date.now() + 600_000).toISOString() }
+    try {
+      await page.goto(`/admin/pages?draft=${draft.id}`)
+      await expect(page.getByText('Для публикации страниц требуется согласование.', { exact: false })).toBeVisible()
+      const [publishDenied] = await Promise.all([
+        page.waitForResponse((response) => response.url().endsWith(`${draftPath}/publish`)),
+        page.getByRole('button', { name: 'Опубликовать', exact: true }).click(),
+      ])
+      expect(publishDenied.status()).toBe(409)
+      await expect(publishDenied.json()).resolves.toMatchObject({ code: 'page_approval_required' })
+      await expect(page.getByText('Согласуйте эту ревизию перед публикацией или планированием.', { exact: true })).toBeVisible()
+      const submit = await page.request.post(`${draftPath}/reviews`, { headers, data: { revision: draft.version } })
+      expect(submit.status()).toBe(201)
+      const review = await submit.json() as components['schemas']['PageReview']
+      const scheduleDenied = await page.request.put(`${draftPath}/schedule`, { headers, data: scheduleData })
+      expect(scheduleDenied.status()).toBe(409)
+      await expect(scheduleDenied.json()).resolves.toMatchObject({ code: 'page_approval_required' })
+      expect((await request.get('/api/v1/content/pages/approval-policy-fixture')).status()).toBe(404)
+
+      const approved = await page.request.patch(`/api/v1/admin/page-reviews/${review.id}`, {
+        headers, data: { status: 'approved' },
+      })
+      expect(approved.status()).toBe(200)
+      const schedule = await page.request.put(`${draftPath}/schedule`, { headers, data: scheduleData })
+      expect(schedule.status()).toBe(200)
+      await expect(schedule.json()).resolves.toMatchObject({ sourceVersion: draft.version, status: 'pending' })
+      const publication = await page.request.post(`${draftPath}/publish`, { headers, data: { version: draft.version } })
+      expect(publication.status()).toBe(200)
+      const published = await request.get('/api/v1/content/pages/approval-policy-fixture')
+      expect(published.status()).toBe(200)
+      await expect(published.json()).resolves.toMatchObject({ sourceRevision: draft.version })
+    } finally {
+      await page.goto('/admin/settings')
+      if (await setting.isChecked()) {
+        await setting.uncheck()
+        await saveSettings.click()
+        await expect(page.getByText('Настройки сайта сохранены.', { exact: true })).toBeVisible()
+      }
+    }
+  })
+
+  await test.step('schedules an approved earlier revision from the review queue', async () => {
+    const title = 'Reviewed scheduler fixture'
+    const newerTitle = 'Newer draft beyond the scheduled revision'
+    const slug = 'reviewed-scheduler-fixture'
+    const csrf = await page.request.get('/api/v1/auth/csrf')
+    expect(csrf.status()).toBe(200)
+    const { token } = await csrf.json() as components['schemas']['CsrfToken']
+    const headers = { 'X-CSRF-Token': token }
+    const create = await page.request.post('/api/v1/admin/pages', { headers, data: { title, slug, locale: 'en' } })
+    expect(create.status()).toBe(201)
+    const draft = await create.json() as components['schemas']['Page']
+    const draftPath = `/api/v1/admin/pages/${draft.id}`
+    const submission = await page.request.post(`${draftPath}/reviews`, { headers, data: { revision: draft.version } })
+    expect(submission.status()).toBe(201)
+    const review = await submission.json() as components['schemas']['PageReview']
+    const reviewPath = `/api/v1/admin/page-reviews/${review.id}`
+    const date = { scheduledAt: new Date(Date.now() + 600_000).toISOString() }
+    expect((await page.request.put(`${reviewPath}/schedule`, { headers, data: date })).status()).toBe(409)
+    expect((await page.request.patch(reviewPath, { headers, data: { status: 'approved' } })).status()).toBe(200)
+    expect((await page.request.put(`${reviewPath}/schedule`, { data: date })).status()).toBe(403)
+
+    const later = await page.request.put(draftPath, {
+      headers,
+      data: {
+        title: newerTitle, slug: 'newer-scheduler-draft', version: draft.version,
+        seo: draft.seo, layout: draft.layout, locale: draft.locale, translationGroupId: draft.translationGroupId,
+        blocks: [],
+      } satisfies components['schemas']['UpdatePageRequest'],
+    })
+    expect(later.status()).toBe(200)
+    await expect(later.json()).resolves.toMatchObject({ version: draft.version + 1 })
+
+    const firstSchedule = await page.request.put(`${reviewPath}/schedule`, { headers, data: date })
+    expect(firstSchedule.status()).toBe(200)
+    expect((await page.request.delete(`${draftPath}/schedule`, { headers })).status()).toBe(200)
+    const cancelled = await page.request.get(`${draftPath}/schedule`)
+    await expect(cancelled.json()).resolves.toMatchObject({ status: 'cancelled', pageReviewId: review.id })
+
+    await page.goto('/admin/pages')
+    await page.getByRole('button', { name: 'Очередь согласований', exact: true }).click()
+    const queue = page.getByRole('dialog', { name: 'Очередь согласований', exact: true })
+    await queue.getByRole('combobox', { name: 'Статус согласования' }).click()
+    await page.getByRole('option', { name: 'Одобрено', exact: true }).click()
+    const row = queue.getByRole('row').filter({ hasText: title })
+    await row.getByRole('button', { name: 'Запланировать одобренную ревизию', exact: true }).click()
+    const confirmation = queue.getByRole('group', { name: 'Запланировать публикацию одобренной ревизии' })
+    const releaseTime = await page.evaluate(() => {
+      const date = new Date(Date.now() + 75_000)
+      return new Date(date.getTime() - date.getTimezoneOffset() * 60_000).toISOString().slice(0, 16)
+    })
+    await confirmation.getByLabel('Опубликовать в', { exact: true }).fill(releaseTime)
+    const [scheduled] = await Promise.all([
+      page.waitForResponse((response) => response.url().endsWith(`${reviewPath}/schedule`) && response.request().method() === 'PUT'),
+      confirmation.getByRole('button', { name: 'Подтвердить расписание', exact: true }).click(),
+    ])
+    expect(scheduled.status()).toBe(200)
+    const schedule = await scheduled.json() as components['schemas']['PublicationSchedule']
+    expect(schedule).toMatchObject({ targetId: draft.id, sourceVersion: draft.version, pageReviewId: review.id, status: 'pending' })
+    await expect(queue.getByRole('alert').filter({ hasText: `Публикация одобренной ревизии ${draft.version} запланирована` })).toBeVisible()
+    const scheduleFromPage = await page.request.get(`${draftPath}/schedule`)
+    await expect(scheduleFromPage.json()).resolves.toEqual(schedule)
+    expect((await request.get(`/api/v1/content/pages/${slug}`)).status()).toBe(404)
+
+    await test.step('loads the page publication schedule overview on demand and filters by status', async () => {
+      const cancelledPage = await page.request.post('/api/v1/admin/pages', {
+        headers,
+        data: { title: 'Cancelled publication fixture', slug: 'cancelled-publication-fixture', locale: 'en' },
+      })
+      expect(cancelledPage.status()).toBe(201)
+      const cancelledDraft = await cancelledPage.json() as components['schemas']['Page']
+      const cancelledSchedulePath = `/api/v1/admin/pages/${cancelledDraft.id}/schedule`
+      expect((await page.request.put(cancelledSchedulePath, { headers, data: { sourceVersion: cancelledDraft.version, ...date } })).status()).toBe(200)
+      expect((await page.request.delete(cancelledSchedulePath, { headers })).status()).toBe(200)
+
+      const overviewPath = '/api/v1/admin/page-publication-schedules'
+      const overviewReads: URL[] = []
+      const trackOverviewRead = (started: BrowserRequest) => {
+        const url = new URL(started.url())
+        if (started.method() === 'GET' && url.pathname === overviewPath) overviewReads.push(url)
+      }
+      page.on('request', trackOverviewRead)
+      try {
+        await page.goto('/admin/pages')
+        const openOverview = page.getByRole('button', { name: 'Расписание публикаций', exact: true })
+        await expect(openOverview).toBeVisible()
+        await page.waitForLoadState('networkidle')
+        expect(overviewReads).toHaveLength(0)
+
+        await openOverview.click()
+        const overview = page.getByRole('dialog', { name: 'Расписание публикаций', exact: true })
+        const draftUrl = `/admin/pages?draft=${draft.id}`
+        const cancelledUrl = `/admin/pages?draft=${cancelledDraft.id}`
+        const reviewedRow = overview.getByRole('row').filter({ has: page.locator(`a[href="${draftUrl}"]`) })
+        const cancelledRow = overview.getByRole('row').filter({ has: page.locator(`a[href="${cancelledUrl}"]`) })
+        await expect(reviewedRow.getByRole('cell', { name: String(draft.version), exact: true })).toBeVisible()
+        await expect(reviewedRow.getByRole('link', { name: 'Предпросмотр отправленной ревизии', exact: true }))
+          .toHaveAttribute('href', `/_preview/page-reviews/${review.id}`)
+        await expect(cancelledRow).toHaveCount(0)
+        await page.waitForLoadState('networkidle')
+        expect(overviewReads).toHaveLength(1)
+        expect(Object.fromEntries(overviewReads[0].searchParams)).toEqual({ status: 'pending', limit: '25', offset: '0' })
+
+        const [openedDraft] = await Promise.all([
+          page.context().waitForEvent('page'),
+          reviewedRow.getByRole('link', { name: 'Открыть черновик в новой вкладке', exact: true }).click(),
+        ])
+        try {
+          await expect(openedDraft).toHaveURL(new URL(draftUrl, page.url()).href)
+          await expect(openedDraft.getByRole('textbox', { name: 'Заголовок', exact: true }).last()).toHaveValue(newerTitle)
+          await expect(openedDraft.getByText('Чтобы изменить время публикации, откройте одобренную заявку на согласование.', { exact: true })).toBeVisible()
+        } finally {
+          await openedDraft.close()
+        }
+
+        await overview.getByRole('combobox', { name: 'Статус расписания', exact: true }).click()
+        await page.getByRole('option', { name: 'отменено', exact: true }).click()
+        await expect(cancelledRow).toBeVisible()
+        await expect(reviewedRow).toHaveCount(0)
+        await page.waitForLoadState('networkidle')
+        expect(overviewReads).toHaveLength(2)
+        expect(Object.fromEntries(overviewReads[1].searchParams)).toEqual({ status: 'cancelled', limit: '25', offset: '0' })
+      } finally {
+        page.off('request', trackOverviewRead)
+      }
+    })
   })
 
   await page.goto('/admin/content-types')

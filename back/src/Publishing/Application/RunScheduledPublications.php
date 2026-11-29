@@ -10,7 +10,12 @@ use Cms\Publishing\Domain\PublicationTarget;
 
 final readonly class RunScheduledPublications
 {
-    public function __construct(private PublicationScheduleRepository $schedules, private PublishPage $publishPage, private PublishEntry $publishEntry)
+    public function __construct(
+        private PublicationScheduleRepository $schedules,
+        private PublishPage $publishPage,
+        private PublishEntry $publishEntry,
+        private PublishApprovedPageReview $publishApprovedReview,
+    )
     {
     }
 
@@ -26,16 +31,22 @@ final readonly class RunScheduledPublications
         foreach ($this->schedules->due($now, $limit) as $schedule) {
             ++$result['processed'];
             try {
-                if ($schedule->target === PublicationTarget::Page) {
+                if ($schedule->pageReviewId !== null) {
+                    $this->publishApprovedReview->publishScheduled($schedule->pageReviewId, $schedule->targetId, $schedule->sourceVersion);
+                } elseif ($schedule->target === PublicationTarget::Page) {
                     ($this->publishPage)($schedule->targetId, $schedule->sourceVersion);
                 } else {
                     ($this->publishEntry)($schedule->targetId, $schedule->sourceVersion);
                 }
-                $this->schedules->save($schedule->complete($now));
-                ++$result['completed'];
             } catch (\Throwable $exception) {
-                $this->schedules->save($schedule->fail($exception->getMessage(), $now));
-                ++$result['failed'];
+                if ($this->schedules->transitionPending($schedule, $schedule->fail($exception->getMessage(), $now))) {
+                    ++$result['failed'];
+                }
+                continue;
+            }
+
+            if ($this->schedules->transitionPending($schedule, $schedule->complete($now))) {
+                ++$result['completed'];
             }
         }
 

@@ -32,6 +32,7 @@ entry publication service, and records the result.
 
 - `GET /api/v1/admin/{pages|entries}/{id}/schedule` returns the latest schedule or
   `404` when none exists.
+- `GET /api/v1/admin/page-publication-schedules` provides the [paginated site-wide page schedule overview](page-publication-schedule-overview.md).
 - `PUT /api/v1/admin/{pages|entries}/{id}/schedule` accepts `sourceVersion` and
   `scheduledAt`, creates or replaces the schedule and returns it.
 - `DELETE /api/v1/admin/{pages|entries}/{id}/schedule` cancels a pending schedule.

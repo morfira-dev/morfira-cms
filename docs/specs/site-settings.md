@@ -26,6 +26,7 @@ Admin Studio exposes a Settings route but cannot persist installation identity o
 ## Contracts
 - `GET /api/v1/admin/settings` returns `SiteSettings`.
 - `PUT /api/v1/admin/settings` accepts `UpdateSiteSettingsRequest` and is CSRF protected.
+- The optional `requirePageApproval` update controls the [page publication policy](page-publication-approval-policy.md). Omitting the field preserves its current value.
 
 ## Data and invariants
 - Exactly one row with identifier `1` exists after migration.

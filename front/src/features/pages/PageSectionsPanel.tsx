@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react'
-import { Alert, Button, Card, CardContent, Chip, MenuItem, Stack, TextField, Typography } from '../../ui'
+import { Alert, Button, Card, CardContent, Chip, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography } from '../../ui'
 import { useAdminLocale } from '../../i18n/AdminLocaleProvider'
 import type { PageBlock, PageSectionLink } from './api'
 import {
@@ -9,6 +9,7 @@ import {
   ReusableSectionConflict,
   updateReusableSection,
   type ReusableSection,
+  type UpdateReusableSectionResponse,
 } from './catalogApi'
 import { copySectionBlocks, insertLinkedSection, refreshLinkedSection, richTextPreview, type PageComposition } from './pageBuilder'
 import { SectionUsageDialog } from './SectionUsageDialog'
@@ -35,6 +36,9 @@ export function PageSectionsPanel({ page, editingPageId, pageLocale, sections, s
   const [status, setStatus] = useState<string | null>(null)
   const [pending, setPending] = useState<{ link: PageSectionLink; section: ReusableSection } | null>(null)
   const [usageSection, setUsageSection] = useState<ReusableSection | null>(null)
+  const [draftSync, setDraftSync] = useState<{ section: ReusableSection; report: NonNullable<UpdateReusableSectionResponse['draftSync']> } | null>(null)
+  const [staleDraftIds, setStaleDraftIds] = useState<string[]>([])
+  const [pendingAutoSync, setPendingAutoSync] = useState(() => new Map<string, boolean>())
   const request = useRef<AbortController | null>(null)
   const controlsDisabled = disabled || busy
   const sectionLocale = language === 'custom' ? customLocale.trim() : language
@@ -82,12 +86,40 @@ export function PageSectionsPanel({ page, editingPageId, pageLocale, sections, s
     }, t('Could not create reusable section.'))
   }
 
-  function replaceSection(section: ReusableSection) {
-    if (!window.confirm(t('Replace this library section with all blocks on the current page?'))) return
+  async function reloadDraftList(ids: string[], signal: AbortSignal) {
+    if (ids.length === 0) return
+    try {
+      await onPagesUpdated(ids, signal)
+      if (!signal.aborted) setStaleDraftIds([])
+    } catch {
+      if (!signal.aborted) setStaleDraftIds(ids)
+    }
+  }
+
+  function stageAutoSync(sectionId: string, value?: boolean) {
+    setPendingAutoSync((current) => {
+      const next = new Map(current)
+      if (value === undefined) next.delete(sectionId)
+      else next.set(sectionId, value)
+      return next
+    })
+  }
+
+  function replaceSection(section: ReusableSection, syncOnce = false) {
+    const savedPolicy = section.autoSyncLinkedDrafts ?? false
+    const policy = pendingAutoSync.get(section.id) ?? savedPolicy
+    const confirmation = syncOnce || policy
+      ? t('Replace this library section with the current canvas and refresh up to 50 linked saved drafts? The open draft is excluded. Published pages stay unchanged.')
+      : t('Replace this library section with all blocks on the current page?')
+    if (!window.confirm(confirmation)) return
     return run(async (signal) => {
-      let updated: ReusableSection
+      setDraftSync(null)
+      let result: UpdateReusableSectionResponse
       try {
-        updated = await updateReusableSection(section, page.blocks, signal)
+        result = await updateReusableSection(section, page.blocks, signal, {
+          syncLinkedDrafts: { mode: syncOnce ? 'once' : 'inherit', excludePageId: editingPageId },
+          ...(policy === savedPolicy ? {} : { autoSyncLinkedDrafts: policy }),
+        })
       } catch (reason) {
         if (!(reason instanceof ReusableSectionConflict)) throw reason
         const latest = await getReusableSections(signal)
@@ -98,15 +130,25 @@ export function PageSectionsPanel({ page, editingPageId, pageLocale, sections, s
         return
       }
       if (signal.aborted) return
+      const { draftSync: report, ...updated } = result
       setSections((current) => current.map((item) => item.id === updated.id ? updated : item))
+      stageAutoSync(updated.id)
       setStatus(t('Reusable section updated to version {{version}}.', { version: updated.version }))
+      if (report) {
+        setDraftSync({ section: updated, report })
+        const updatedIds = report.items.map(({ pageId }) => pageId).filter((pageId) => pageId !== editingPageId)
+        await reloadDraftList([...new Set([...staleDraftIds, ...updatedIds])], signal)
+      }
     }, t('Could not update reusable section.'))
   }
 
   function removeSection(section: ReusableSection) {
     return run(async (signal) => {
       await deleteReusableSection(section.id, signal)
-      if (!signal.aborted) setSections((current) => current.filter((item) => item.id !== section.id))
+      if (!signal.aborted) {
+        setSections((current) => current.filter((item) => item.id !== section.id))
+        stageAutoSync(section.id)
+      }
     }, t('Could not delete reusable section.'))
   }
 
@@ -172,8 +214,35 @@ export function PageSectionsPanel({ page, editingPageId, pageLocale, sections, s
           </Stack>
           {error && <Alert severity="error">{error}</Alert>}
           {status && <Alert severity="info">{status}</Alert>}
+          {draftSync && (
+            <SectionDraftSyncReport
+              report={draftSync.report}
+              disabled={controlsDisabled}
+              onOpenUsage={() => setUsageSection(draftSync.section)}
+            />
+          )}
+          {staleDraftIds.length > 0 && (
+            <Alert severity="warning" action={
+              <Button
+                size="small"
+                disabled={controlsDisabled}
+                onClick={() => void run((signal) => reloadDraftList(staleDraftIds, signal), t('The page list could not be refreshed after the batch.'))}
+              >
+                {t('Refresh page list')}
+              </Button>
+            }>
+              {t('The page list could not be refreshed after the batch.')}
+            </Alert>
+          )}
+          {sections.length > 0 && (
+            <Typography variant="body2" color="text.secondary">
+              {t('Save a new library version to change automatic refresh. When enabled, each save refreshes up to 50 linked drafts. The open draft and published pages keep their current content.')}
+            </Typography>
+          )}
           {sections.map((section) => {
             const siblings = sections.filter((item) => item.translationGroupId === section.translationGroupId && item.id !== section.id)
+            const savedPolicy = section.autoSyncLinkedDrafts ?? false
+            const autoSync = pendingAutoSync.get(section.id) ?? savedPolicy
             return (
               <Stack
                 key={section.id}
@@ -204,9 +273,26 @@ export function PageSectionsPanel({ page, editingPageId, pageLocale, sections, s
                 <Button size="small" disabled={controlsDisabled || page.blocks.length === 0 || !acceptsLocale(section)} onClick={() => void replaceSection(section)}>
                   {t('Replace section with page blocks')}
                 </Button>
+                <Button size="small" disabled={controlsDisabled || page.blocks.length === 0 || !acceptsLocale(section)} onClick={() => void replaceSection(section, true)}>
+                  {t('Save section and refresh linked drafts')}
+                </Button>
                 <Button size="small" disabled={controlsDisabled} onClick={() => setUsageSection(section)}>
                   {t('View usages')}
                 </Button>
+                <FormControlLabel
+                  label={t('Automatically refresh linked drafts on save')}
+                  control={
+                    <Switch
+                      size="small"
+                      checked={autoSync}
+                      disabled={controlsDisabled || !acceptsLocale(section)}
+                      onChange={(_, checked) => stageAutoSync(section.id, checked === savedPolicy ? undefined : checked)}
+                    />
+                  }
+                />
+                {autoSync !== savedPolicy && (
+                  <Typography variant="caption" color="text.secondary">{t('Automatic refresh has unsaved changes.')}</Typography>
+                )}
               </Stack>
             )
           })}
@@ -264,6 +350,31 @@ export function PageSectionsPanel({ page, editingPageId, pageLocale, sections, s
         </Stack>
       </CardContent>
     </Card>
+  )
+}
+
+function SectionDraftSyncReport({ report, disabled, onOpenUsage }: {
+  report: NonNullable<UpdateReusableSectionResponse['draftSync']>
+  disabled: boolean
+  onOpenUsage: () => void
+}) {
+  const { t } = useAdminLocale()
+  const updated = report.items.filter((item) => item.status === 'updated').length
+  const skipped = report.items.length - updated
+  const followUp = skipped > 0 || report.hasMore || report.interrupted
+
+  return (
+    <Alert severity={followUp ? 'warning' : 'success'} action={followUp ? (
+      <Button size="small" disabled={disabled} onClick={onOpenUsage}>{t('View usages')}</Button>
+    ) : undefined}>
+      <Stack spacing={0.5}>
+        {(!report.interrupted || report.items.length > 0) && (
+          <span>{t('Linked drafts: {{updated}} refreshed, {{skipped}} skipped.', { updated, skipped })}</span>
+        )}
+        {report.hasMore && <span>{t('More linked drafts can be refreshed from section usage.')}</span>}
+        {report.interrupted && <span>{t('The section was saved. The draft refresh could not finish. Check section usage before retrying.')}</span>}
+      </Stack>
+    </Alert>
   )
 }
 

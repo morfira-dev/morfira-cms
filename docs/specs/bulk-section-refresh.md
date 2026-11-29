@@ -43,3 +43,5 @@ The [application test](../../back/tests/Content/Application/RefreshSectionPlacem
 
 ## Rollout and migration
 Uses the existing linked placement metadata and page revision model. Existing single-page refresh remains available.
+
+The [save-and-refresh action](sync-linked-drafts-on-section-save.md) reuses draft materialization and can start a bounded refresh when a section is updated.

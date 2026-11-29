@@ -8,8 +8,10 @@ use Cms\Content\Domain\PageId;
 use Cms\Content\Domain\PageRepository;
 use Cms\Content\Domain\PageReview;
 use Cms\Content\Domain\PageReviewConflict;
+use Cms\Content\Domain\PageReviewNotApproved;
 use Cms\Content\Domain\PageReviewRepository;
 use Cms\Content\Domain\PageReviewStatus;
+use Cms\Content\Domain\PageRevision;
 use Cms\Content\Domain\PageRevisionNotFound;
 
 /** @phpstan-import-type ReviewData from PageReview */
@@ -35,6 +37,24 @@ final readonly class ManagePageReviews
         $revision = $this->pages->revision($review->pageId, $review->revision);
 
         return $revision === null ? null : PageRevisionView::fromRevision($revision);
+    }
+
+    /** @return array{pageId: PageId, revision: PageRevision} */
+    public function approvedRevision(string $id): array
+    {
+        $review = $this->reviews->get($id) ?? throw new \OutOfBoundsException('Page review not found.');
+        if ($review->status !== PageReviewStatus::Approved) {
+            throw new PageReviewNotApproved();
+        }
+
+        $revision = $this->pages->revision($review->pageId, $review->revision) ?? throw new PageRevisionNotFound();
+
+        return ['pageId' => $review->pageId, 'revision' => $revision];
+    }
+
+    public function isApproved(PageId $pageId, int $revision): bool
+    {
+        return $this->reviews->forRevision($pageId, $revision)?->status === PageReviewStatus::Approved;
     }
 
     /** @return array{created: bool, review: ReviewData} */

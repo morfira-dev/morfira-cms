@@ -17,8 +17,16 @@ use Cms\Content\Infrastructure\Twig\RichTextExtension;
 use Cms\Content\Presentation\Http\PagePreviewController;
 use Cms\Content\Presentation\Http\PageReviewController;
 use Cms\Identity\Infrastructure\Security\SecurityUser;
+use Cms\Publishing\Application\PlanApprovedPageReviewPublication;
+use Cms\Publishing\Application\PublishApprovedPageReview;
+use Cms\Publishing\Application\PublishPage\PublishPage;
+use Cms\Publishing\Domain\PublicationTarget;
+use Cms\Publishing\Presentation\Http\PublishApprovedPageReviewController;
+use Cms\Publishing\Presentation\Http\ScheduleApprovedPageReviewController;
 use Cms\Tests\Content\InMemoryPageRepository;
 use Cms\Tests\Content\PassThroughRichTextSanitizer;
+use Cms\Tests\Publishing\InMemoryPublicationScheduleRepository;
+use Cms\Tests\Publishing\InMemoryPublishedPageRepository;
 use Doctrine\DBAL\Connection;
 use Doctrine\DBAL\DriverManager;
 use PHPUnit\Framework\Attributes\RequiresPhpExtension;
@@ -175,6 +183,121 @@ SQL);
         self::assertSame(409, $owner->decide($id, self::request(['status' => 'approved'], 'PATCH'))->getStatusCode());
     }
 
+    public function test_owner_can_publish_only_an_approved_revision_without_replacing_the_newer_draft(): void
+    {
+        $editor = $this->controller(owner: false);
+        $owner = $this->controller(owner: true);
+        $review = self::body($editor->submit($this->pageId->value, self::request(['revision' => 2])));
+        self::assertIsString($id = $review['id']);
+
+        $delivery = new InMemoryPublishedPageRepository();
+        $publishPage = new PublishPage($this->pages, $delivery);
+        $publish = $this->publicationController($publishPage, owner: true);
+        $editorPublish = $this->publicationController($publishPage, owner: false);
+        $request = Request::create('/', 'POST');
+        self::assertSame(403, $editorPublish($id, $request)->getStatusCode());
+        self::assertSame(409, $publish($id, $request)->getStatusCode());
+        self::assertSame(404, $publish(PageId::new()->value, $request)->getStatusCode());
+        self::assertSame(404, $publish('not-a-review', $request)->getStatusCode());
+        self::assertSame(422, $publish($id, self::request(['revision' => 2]))->getStatusCode());
+        self::assertSame([], $delivery->allActive());
+
+        self::assertSame(200, $owner->decide($id, self::request(['status' => 'approved'], 'PATCH'))->getStatusCode());
+        $current = (new UpdatePage($this->pages, new PassThroughRichTextSanitizer()))(
+            $this->pageId->value, 'Latest title', 'latest-title', [], PageSeo::defaults(), 2, locale: 'en',
+        );
+
+        $result = $publish($id, $request);
+        self::assertSame(200, $result->getStatusCode());
+        $snapshot = self::body($result);
+        self::assertSame(2, $snapshot['sourceRevision']);
+        self::assertSame('New title', $snapshot['title']);
+        self::assertSame('pt-BR', $snapshot['locale']);
+        self::assertSame('/pt-BR/new-title', $snapshot['url']);
+        self::assertCount(1, $delivery->allActive());
+        self::assertSame($snapshot, self::body($publish($id, $request)));
+        $storedDraft = $this->pages->get($this->pageId);
+        self::assertNotNull($storedDraft);
+        self::assertSame($current->version, $storedDraft->version);
+        self::assertSame('Latest title', $storedDraft->title->value);
+
+        $newer = $publishPage($this->pageId->value, $current->version);
+        self::assertSame(409, $publish($id, $request)->getStatusCode());
+        self::assertSame($newer->snapshotId, $delivery->findBySlug('latest-title')?->snapshotId);
+    }
+
+    public function test_rejected_review_cannot_be_published(): void
+    {
+        $editor = $this->controller(owner: false);
+        $owner = $this->controller(owner: true);
+        $review = self::body($editor->submit($this->pageId->value, self::request(['revision' => 1])));
+        self::assertIsString($id = $review['id']);
+        $decision = self::request(['status' => 'changes_requested', 'comment' => 'Please update the heading.'], 'PATCH');
+        self::assertSame(200, $owner->decide($id, $decision)->getStatusCode());
+
+        $delivery = new InMemoryPublishedPageRepository();
+        $publish = $this->publicationController(new PublishPage($this->pages, $delivery), owner: true);
+        self::assertSame(409, $publish($id, Request::create('/', 'POST'))->getStatusCode());
+        self::assertSame([], $delivery->allActive());
+    }
+
+    public function test_owner_can_schedule_an_approved_review_after_the_draft_advances(): void
+    {
+        $editor = $this->controller(owner: false);
+        $owner = $this->controller(owner: true);
+        $review = self::body($editor->submit($this->pageId->value, self::request(['revision' => 2])));
+        self::assertIsString($id = $review['id']);
+        $schedules = new InMemoryPublicationScheduleRepository();
+        $schedule = $this->scheduleController($schedules, owner: true);
+        $editorSchedule = $this->scheduleController($schedules, owner: false);
+        $instant = (new \DateTimeImmutable('+2 hours'))->setTimezone(new \DateTimeZone('Europe/Moscow'));
+        $request = self::request(['scheduledAt' => $instant->format(DATE_RFC3339_EXTENDED)], 'PUT');
+        self::assertSame(403, $editorSchedule($id, $request)->getStatusCode());
+        self::assertSame(404, $schedule('invalid-id', $request)->getStatusCode());
+        self::assertSame(404, $schedule(PageId::new()->value, $request)->getStatusCode());
+        self::assertSame(409, $schedule($id, $request)->getStatusCode());
+        self::assertNull($schedules->find(PublicationTarget::Page, $this->pageId->value));
+
+        self::assertSame(200, $owner->decide($id, self::request(['status' => 'approved'], 'PATCH'))->getStatusCode());
+        $draft = (new UpdatePage($this->pages, new PassThroughRichTextSanitizer()))(
+            $this->pageId->value, 'Later title', 'later-title', [], PageSeo::defaults(), 2,
+        );
+        self::assertSame(3, $draft->version);
+
+        $result = $schedule($id, $request);
+        self::assertSame(200, $result->getStatusCode());
+        $payload = self::body($result);
+        self::assertSame($id, $payload['pageReviewId']);
+        self::assertSame($this->pageId->value, $payload['targetId']);
+        self::assertSame(2, $payload['sourceVersion']);
+        self::assertSame($instant->setTimezone(new \DateTimeZone('UTC'))->format(DATE_RFC3339_EXTENDED), $payload['scheduledAt']);
+    }
+
+    public function test_review_scheduling_rejects_invalid_json_shape_and_dates(): void
+    {
+        $owner = $this->controller(owner: true);
+        $review = self::body($owner->submit($this->pageId->value, self::request(['revision' => 1])));
+        self::assertIsString($id = $review['id']);
+        self::assertSame(200, $owner->decide($id, self::request(['status' => 'approved'], 'PATCH'))->getStatusCode());
+        $schedules = new InMemoryPublicationScheduleRepository();
+        $schedule = $this->scheduleController($schedules, owner: true);
+        $future = (new \DateTimeImmutable('+1 hour'))->format(DATE_ATOM);
+
+        foreach ([
+            Request::create('/', 'PUT', content: '{'),
+            self::request([], 'PUT'),
+            self::request(['scheduledAt' => null], 'PUT'),
+            self::request(['scheduledAt' => $future, 'sourceVersion' => 2], 'PUT'),
+            self::request(['scheduledAt' => '2100-02-29T12:00:00Z'], 'PUT'),
+            self::request(['scheduledAt' => '2100-01-01 12:00:00Z'], 'PUT'),
+            self::request(['scheduledAt' => '2100-01-01T12:00:00+20:77'], 'PUT'),
+            self::request(['scheduledAt' => '2000-01-01T12:00:00Z'], 'PUT'),
+        ] as $request) {
+            self::assertSame(422, $schedule($id, $request)->getStatusCode());
+        }
+        self::assertNull($schedules->find(PublicationTarget::Page, $this->pageId->value));
+    }
+
     public function test_repository_unique_key_and_decision_write_handle_concurrent_attempts(): void
     {
         $revision = $this->pages->revision($this->pageId, 1);
@@ -225,6 +348,28 @@ SQL);
             new GetPage($this->pages),
             new ManagePageReviews($this->repository, $this->pages),
             $twig,
+        );
+    }
+
+    private function publicationController(PublishPage $publish, bool $owner): PublishApprovedPageReviewController
+    {
+        $security = $this->createMock(Security::class);
+        $security->expects(self::atLeastOnce())->method('isGranted')->with('ROLE_OWNER')->willReturn($owner);
+
+        return new PublishApprovedPageReviewController(
+            new PublishApprovedPageReview(new ManagePageReviews($this->repository, $this->pages), $publish),
+            $security,
+        );
+    }
+
+    private function scheduleController(InMemoryPublicationScheduleRepository $schedules, bool $owner): ScheduleApprovedPageReviewController
+    {
+        $security = $this->createMock(Security::class);
+        $security->expects(self::atLeastOnce())->method('isGranted')->with('ROLE_OWNER')->willReturn($owner);
+
+        return new ScheduleApprovedPageReviewController(
+            new PlanApprovedPageReviewPublication(new ManagePageReviews($this->repository, $this->pages), $schedules),
+            $security,
         );
     }
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Alert, Button, Stack } from '../../ui'
 import { useAdminLocale } from '../../i18n/AdminLocaleProvider'
+import type { PublicationSchedule } from '../publishing/api'
 import { PageReviewDialog } from './PageReviewDialog'
 import { submitPageReview } from './reviewsApi'
 
@@ -9,9 +10,10 @@ interface PageReviewActionsProps {
   revision: number
   isOwner: boolean
   disabled: boolean
+  onScheduled: (schedule: PublicationSchedule) => void
 }
 
-export function PageReviewActions({ pageId, revision, isOwner, disabled }: PageReviewActionsProps) {
+export function PageReviewActions({ pageId, revision, isOwner, disabled, onScheduled }: PageReviewActionsProps) {
   const { locale, t } = useAdminLocale()
   const [historyOpen, setHistoryOpen] = useState(false)
   const [submitting, setSubmitting] = useState(false)
@@ -52,7 +54,7 @@ export function PageReviewActions({ pageId, revision, isOwner, disabled }: PageR
       </Stack>
       {error && <Alert severity="error">{error}</Alert>}
       {submittedRevision !== null && <Alert severity="success">{t('Revision {{revision}} was submitted for review.', { revision: submittedRevision })}</Alert>}
-      {historyOpen && <PageReviewDialog pageId={pageId} isOwner={isOwner} onClose={() => setHistoryOpen(false)} />}
+      {historyOpen && <PageReviewDialog pageId={pageId} isOwner={isOwner} onClose={() => setHistoryOpen(false)} onScheduled={onScheduled} />}
     </Stack>
   )
 }

@@ -25,6 +25,10 @@ import { type MediaAsset } from '../media/api'
 import type { NavigationMenu } from '../navigation/api'
 import { getMediaThumbnail } from '../media/MediaLibrary'
 import { PublicationScheduler } from '../publishing/PublicationScheduler'
+import { PagePublicationHistory } from '../publishing/PagePublicationHistory'
+import { PagePublicationSchedulesDialog } from '../publishing/PagePublicationSchedulesDialog'
+import type { PublicationSchedule } from '../publishing/api'
+import { PageApprovalRequiredError, pageApprovalRequiredMessage } from '../publishing/pageApprovalError'
 import {
   createPage,
   createPageRedirect,
@@ -77,10 +81,13 @@ export function PagesWorkspace({ isOwner, mediaAssets, navigationMenus }: PagesW
   const [slug, setSlug] = useState('')
   const [locale, setLocale] = useState('en')
   const [defaultLocale, setDefaultLocale] = useState('en')
+  const [requirePageApproval, setRequirePageApproval] = useState(false)
   const [translationSourceId, setTranslationSourceId] = useState('')
   const [editing, setEditing] = useState<PageSummary | null>(null)
   const [editingDirty, setEditingDirty] = useState(false)
   const [reviewQueueOpen, setReviewQueueOpen] = useState(false)
+  const [schedulesOpen, setSchedulesOpen] = useState(false)
+  const [scheduleReload, setScheduleReload] = useState(0)
   const [publication, setPublication] = useState<PublishedPage | null>(null)
   const [redirects, setRedirects] = useState<PublishedRedirect[]>([])
   const [redirectSlug, setRedirectSlug] = useState('')
@@ -96,6 +103,10 @@ export function PagesWorkspace({ isOwner, mediaAssets, navigationMenus }: PagesW
   const [draftLinkError, setDraftLinkError] = useState<MessageKey | null>(draftLink && !draftLink.id ? 'This draft link is invalid.' : null)
   const [editorAttempt, setEditorAttempt] = useState(0)
   const editingId = editing?.id
+
+  function refreshScheduleAfterReview(schedule: PublicationSchedule) {
+    if (schedule.targetId === editingId) setScheduleReload((previous) => previous + 1)
+  }
 
   function mediaLabel(asset: MediaAsset): string {
     return asset.isPrivate ? t('{{name}} (private)', { name: asset.originalName }) : asset.originalName
@@ -126,6 +137,7 @@ export function PagesWorkspace({ isOwner, mediaAssets, navigationMenus }: PagesW
         setSections(sectionCatalog)
         setLocale(settings.defaultLocale)
         setDefaultLocale(settings.defaultLocale)
+        setRequirePageApproval(settings.requirePageApproval ?? false)
       })
       .catch((reason: unknown) => {
         if (!signal.aborted) setError(localizedError(adminLocale, reason, t('Could not load page builder catalogs.')))
@@ -214,7 +226,9 @@ export function PagesWorkspace({ isOwner, mediaAssets, navigationMenus }: PagesW
         setError(localizedError(adminLocale, reason, t('Published, but redirect history could not be refreshed.')))
       }
     } catch (reason) {
-      setError(localizedError(adminLocale, reason, t('Could not publish the page.')))
+      setError(reason instanceof PageApprovalRequiredError
+        ? t(pageApprovalRequiredMessage)
+        : localizedError(adminLocale, reason, t('Could not publish the page.')))
     } finally {
       setPublishing(false)
     }
@@ -431,9 +445,13 @@ export function PagesWorkspace({ isOwner, mediaAssets, navigationMenus }: PagesW
             {t('Create the first draft. Blocks, preview and publishing will build on this content contract.')}
           </Typography>
         </div>
-        <Button variant="outlined" onClick={() => setReviewQueueOpen(true)}>{t('Review queue')}</Button>
+        <Stack direction="row" spacing={1} useFlexGap sx={{ flexWrap: 'wrap' }}>
+          <Button variant="outlined" onClick={() => setReviewQueueOpen(true)}>{t('Review queue')}</Button>
+          <Button variant="outlined" onClick={() => setSchedulesOpen(true)}>{t('Publication schedules')}</Button>
+        </Stack>
       </Stack>
-      {reviewQueueOpen && <PageReviewDialog isOwner={isOwner} onClose={() => setReviewQueueOpen(false)} />}
+      {reviewQueueOpen && <PageReviewDialog isOwner={isOwner} onClose={() => setReviewQueueOpen(false)} onScheduled={refreshScheduleAfterReview} />}
+      {schedulesOpen && <PagePublicationSchedulesDialog pages={pages} onClose={() => setSchedulesOpen(false)} />}
 
       {draftLinkError && <Alert severity="error">{t(draftLinkError)}</Alert>}
       {error && <Alert severity="error">{error}</Alert>}
@@ -553,13 +571,18 @@ export function PagesWorkspace({ isOwner, mediaAssets, navigationMenus }: PagesW
               {editingDirty && (
                 <Alert severity="warning">{t('Save this revision before publishing it.')}</Alert>
               )}
+              {requirePageApproval && (
+                <Alert severity="info">{t('Page publication requires approval. Send the saved revision for review before publishing or scheduling it.')}</Alert>
+              )}
               <PageReviewActions
                 key={`reviews-${editorAttempt}`}
                 pageId={editing.id}
                 revision={editing.version}
                 isOwner={isOwner}
                 disabled={editingDirty || saving || deleting || restoringRevision !== null}
+                onScheduled={refreshScheduleAfterReview}
               />
+              <PagePublicationHistory key={`publication-history-${editing.id}`} pageId={editing.id} publicSiteUrl={publicSiteUrl} />
 
               {publication && publication.pageId === editing.id && (
                 <Alert severity="success">
@@ -570,7 +593,7 @@ export function PagesWorkspace({ isOwner, mediaAssets, navigationMenus }: PagesW
                 </Alert>
               )}
 
-              <PublicationScheduler target="page" targetId={editing.id} sourceVersion={editing.version} dirty={editingDirty} />
+              <PublicationScheduler target="page" targetId={editing.id} sourceVersion={editing.version} dirty={editingDirty} reload={scheduleReload} />
 
               <Card variant="outlined">
                 <CardContent>

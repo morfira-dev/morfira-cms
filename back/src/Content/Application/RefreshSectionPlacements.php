@@ -14,7 +14,10 @@ use Cms\Content\Domain\ReusableSection;
 use Cms\Content\Domain\ReusableSectionConflict;
 use Cms\Content\Domain\ReusableSectionRepository;
 
-/** @phpstan-import-type SectionLink from PageSectionLinks */
+/**
+ * @phpstan-import-type SectionLink from PageSectionLinks
+ * @phpstan-type RefreshResult array{pageId: string, status: 'updated'|'current'|'conflict'|'missing'|'unlinked', version?: int}
+ */
 final readonly class RefreshSectionPlacements
 {
     public function __construct(
@@ -26,7 +29,7 @@ final readonly class RefreshSectionPlacements
 
     /**
      * @param list<array{pageId: PageId, version: int}> $targets
-     * @return list<array{pageId: string, status: 'updated'|'current'|'conflict'|'missing'|'unlinked', version?: int}>
+     * @return list<RefreshResult>
      */
     public function __invoke(string $sectionId, int $sectionVersion, array $targets): array
     {

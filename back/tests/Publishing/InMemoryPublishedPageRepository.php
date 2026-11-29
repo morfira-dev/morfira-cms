@@ -4,6 +4,8 @@ declare(strict_types=1);
 
 namespace Cms\Tests\Publishing;
 
+use Cms\Publishing\Domain\NewerPageRevisionAlreadyPublished;
+use Cms\Publishing\Domain\PagePublicationHistoryEntry;
 use Cms\Publishing\Domain\PublishedPage;
 use Cms\Publishing\Domain\PublishedPageRepository;
 use Cms\Publishing\Domain\PublishedRedirect;
@@ -20,10 +22,18 @@ final class InMemoryPublishedPageRepository implements PublishedPageRepository
     /** @var array<string, string> source slug to page id */
     private array $redirects = [];
 
-    public function publish(PublishedPage $page): PublishedPage
+    public function publish(PublishedPage $page, bool $rejectOlderThanActive = false): PublishedPage
     {
         $revisionKey = $page->pageId . ':' . $page->sourceRevision;
         $snapshot = $this->snapshots[$revisionKey] ?? $page;
+
+        if ($rejectOlderThanActive) {
+            foreach ($this->allActive() as $active) {
+                if ($active->pageId === $page->pageId && $active->sourceRevision > $page->sourceRevision) {
+                    throw new NewerPageRevisionAlreadyPublished();
+                }
+            }
+        }
 
         $redirectOwner = $this->redirects[$snapshot->slug] ?? null;
         if ($redirectOwner !== null && $redirectOwner !== $snapshot->pageId) {
@@ -89,6 +99,29 @@ final class InMemoryPublishedPageRepository implements PublishedPageRepository
         }
 
         return null;
+    }
+
+    public function history(string $pageId, int $limit, int $offset): array
+    {
+        $history = [];
+        foreach ($this->snapshots as $revisionKey => $snapshot) {
+            if ($snapshot->pageId === $pageId) {
+                $history[] = new PagePublicationHistoryEntry(
+                    $snapshot->snapshotId,
+                    $snapshot->sourceRevision,
+                    $snapshot->title,
+                    $snapshot->locale,
+                    $snapshot->resolvedPublicPath(),
+                    $snapshot->publishedAt,
+                    ($this->routes[$snapshot->slug] ?? null) === $revisionKey,
+                );
+            }
+        }
+        usort($history, static fn (PagePublicationHistoryEntry $left, PagePublicationHistoryEntry $right): int =>
+            ($right->active <=> $left->active) ?: ($right->publishedAt <=> $left->publishedAt) ?: ($left->snapshotId <=> $right->snapshotId),
+        );
+
+        return array_slice($history, $offset, $limit);
     }
 
     public function redirectsForPage(string $pageId): array

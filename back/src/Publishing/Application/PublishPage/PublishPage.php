@@ -4,19 +4,24 @@ declare(strict_types=1);
 
 namespace Cms\Publishing\Application\PublishPage;
 
+use Cms\Content\Domain\Page;
 use Cms\Content\Domain\PageBlock;
 use Cms\Content\Domain\PageId;
 use Cms\Content\Domain\PageNotFound;
 use Cms\Content\Domain\PageRepository;
+use Cms\Content\Domain\PageRevision;
 use Cms\Content\Domain\PageVersionConflict;
 use Cms\Publishing\Application\PublishedPageView;
 use Cms\Publishing\Application\AssertPublicMedia;
+use Cms\Publishing\Application\RequirePagePublicationApproval;
+use Cms\Publishing\Domain\PagePublicationRequiresApproval;
 use Cms\Publishing\Domain\PublishedPage;
 use Cms\Publishing\Domain\PublishedPageRepository;
 use Cms\Extensions\Application\PagePublishedContext;
 use Cms\Extensions\Application\PagePublishedHookBus;
 use Cms\Theme\Application\ThemeCatalog;
 use Cms\Settings\Application\GetSiteSettings;
+use Cms\Settings\Application\SiteSettingsView;
 
 final readonly class PublishPage
 {
@@ -27,6 +32,7 @@ final readonly class PublishPage
         private ?PagePublishedHookBus $extensions = null,
         private ?GetSiteSettings $siteSettings = null,
         private ?AssertPublicMedia $publicMedia = null,
+        private ?RequirePagePublicationApproval $requireApproval = null,
     ) {
     }
 
@@ -41,40 +47,64 @@ final readonly class PublishPage
         if ($draft->version !== $expectedVersion) {
             throw new PageVersionConflict();
         }
+
+        $settings = $this->siteSettings === null ? null : ($this->siteSettings)();
+        if ($this->requireApproval !== null) {
+            ($this->requireApproval)($draft->id, $draft->version, $settings);
+        } elseif ($settings?->requirePageApproval === true) {
+            throw new PagePublicationRequiresApproval();
+        }
+
+        return $this->publish($draft->id, $draft, $settings);
+    }
+
+    public function publishReviewedRevision(PageId $pageId, PageRevision $revision): PublishedPageView
+    {
+        $settings = $this->siteSettings === null ? null : ($this->siteSettings)();
+
+        return $this->publish($pageId, $revision, $settings);
+    }
+
+    private function publish(PageId $pageId, Page|PageRevision $source, ?SiteSettingsView $settings): PublishedPageView
+    {
+        $layout = $source instanceof Page ? $source->layout : $source->resolvedLayout();
         if ($this->publicMedia !== null) {
             $assetIds = [];
-            foreach ($draft->blocks as $block) {
+            foreach ($source->blocks as $block) {
                 if ($block->type === 'image' && isset($block->data['assetId'])) {
                     $assetIds[] = $block->data['assetId'];
                 }
             }
-            if ($draft->seo->openGraphImageAssetId !== null) {
-                $assetIds[] = $draft->seo->openGraphImageAssetId;
+            if ($source->seo->openGraphImageAssetId !== null) {
+                $assetIds[] = $source->seo->openGraphImageAssetId;
             }
             ($this->publicMedia)($assetIds);
         }
-        if ($this->themes !== null && !$this->themes->supports($draft->layout->theme, $draft->layout->template)) {
+        if ($this->themes !== null && !$this->themes->supports($layout->theme, $layout->template)) {
             throw new \InvalidArgumentException('Unsupported theme or template.');
         }
 
-        $defaultLocale = $this->siteSettings === null ? 'en' : ($this->siteSettings)()->defaultLocale;
-        $publicPath = $draft->locale === $defaultLocale ? $draft->slug->value : $draft->locale . '/' . $draft->slug->value;
+        $defaultLocale = $settings->defaultLocale ?? 'en';
+        $publicPath = $source->locale === $defaultLocale ? $source->slug->value : $source->locale . '/' . $source->slug->value;
         $snapshot = new PublishedPage(
             self::newUuid(),
-            $draft->id->value,
-            $draft->version,
-            $draft->title->value,
-            $draft->slug->value,
-            array_map(static fn (PageBlock $block): array => $block->toArray(), $draft->blocks),
-            $draft->seo->toArray(),
+            $pageId->value,
+            $source instanceof Page ? $source->version : $source->revision,
+            $source->title->value,
+            $source->slug->value,
+            array_map(static fn (PageBlock $block): array => $block->toArray(), $source->blocks),
+            $source->seo->toArray(),
             new \DateTimeImmutable('now', new \DateTimeZone('UTC')),
-            $draft->layout->toArray(),
-            $draft->locale,
-            $draft->translationGroupId,
+            $layout->toArray(),
+            $source->locale,
+            $source instanceof Page ? $source->translationGroupId : $source->resolvedTranslationGroupId(),
             $publicPath,
         );
 
-        $published = $this->publishedPages->publish($snapshot);
+        $published = $this->publishedPages->publish(
+            $snapshot,
+            rejectOlderThanActive: $source instanceof PageRevision || $settings?->requirePageApproval === true,
+        );
         $this->extensions?->dispatch(new PagePublishedContext($published->pageId, $published->snapshotId, $published->sourceRevision, $published->slug));
 
         return PublishedPageView::fromPublishedPage($published);

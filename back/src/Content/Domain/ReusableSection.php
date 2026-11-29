@@ -4,7 +4,7 @@ declare(strict_types=1);
 
 namespace Cms\Content\Domain;
 
-/** @phpstan-type SectionData array{id: string, name: string, blocks: list<array{id: string, type: string, data: array<string, string>}>, version: int, createdAt: string, updatedAt: string, locale: ?string, translationGroupId: string} */
+/** @phpstan-type SectionData array{id: string, name: string, blocks: list<array{id: string, type: string, data: array<string, string>}>, version: int, createdAt: string, updatedAt: string, locale: ?string, translationGroupId: string, autoSyncLinkedDrafts?: true} */
 final readonly class ReusableSection
 {
     public string $translationGroupId;
@@ -19,6 +19,7 @@ final readonly class ReusableSection
         public \DateTimeImmutable $updatedAt,
         public ?string $locale = null,
         ?string $translationGroupId = null,
+        public bool $autoSyncLinkedDrafts = false,
     ) {
         self::assertValidId($id);
         if ($name !== trim($name) || mb_strlen($name) < 1 || mb_strlen($name) > 120) {
@@ -48,9 +49,19 @@ final readonly class ReusableSection
     }
 
     /** @param list<PageBlock> $blocks */
-    public function revise(string $name, array $blocks, \DateTimeImmutable $now): self
+    public function revise(string $name, array $blocks, \DateTimeImmutable $now, ?bool $autoSyncLinkedDrafts = null): self
     {
-        return new self($this->id, trim($name), $blocks, $this->version + 1, $this->createdAt, $now, $this->locale, $this->translationGroupId);
+        return new self(
+            $this->id,
+            trim($name),
+            $blocks,
+            $this->version + 1,
+            $this->createdAt,
+            $now,
+            $this->locale,
+            $this->translationGroupId,
+            $autoSyncLinkedDrafts ?? $this->autoSyncLinkedDrafts,
+        );
     }
 
     /** @return SectionData */
@@ -65,6 +76,7 @@ final readonly class ReusableSection
             'updatedAt' => $this->updatedAt->format(DATE_ATOM),
             'locale' => $this->locale,
             'translationGroupId' => $this->translationGroupId,
+            ...($this->autoSyncLinkedDrafts ? ['autoSyncLinkedDrafts' => true] : []),
         ];
     }
 }

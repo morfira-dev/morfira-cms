@@ -124,7 +124,7 @@ The initial foundation contains:
 - versioned built-in page layouts with published header and footer navigation placement;
 - versioned custom content schemas, schema-validated entry drafts and immutable public entry snapshots;
 - reusable, server-sanitized rich-text authoring for page blocks and custom content fields;
-- brokerless scheduled publication for exact page revisions and entry versions;
+- brokerless scheduled publication for exact page revisions and entry versions, including [approved earlier page revisions](docs/specs/schedule-approved-page-revisions.md) and a [site-wide page schedule overview](docs/specs/page-publication-schedule-overview.md);
 - idempotent page and entry unpublishing that preserves immutable snapshots;
 - flat or hierarchical entry taxonomies embedded in immutable public snapshots;
 - taxonomy and term lifecycle management with hierarchy safeguards;
@@ -136,11 +136,13 @@ The initial foundation contains:
 - manually managed direct permanent redirects for active page routes;
 - owner-managed site identity and regional defaults with optimistic locking;
 - visible immutable page revision history and append-only draft restoration;
-- [editorial reviews](docs/specs/page-editorial-review.md) for saved page revisions, with a Studio queue, private previews of submitted revisions, owner decisions, and per-page history;
+- [page publication history](docs/specs/page-publication-history.md) with the active public snapshot and earlier published revisions;
+- [editorial reviews](docs/specs/page-editorial-review.md) for saved page revisions, with a Studio queue, private previews, owner decisions, per-page history, and [publication of approved revisions](docs/specs/publish-approved-page-revisions.md);
+- an opt-in [approval requirement](docs/specs/page-publication-approval-policy.md) for direct and scheduled page publication;
 - locale-aware page variants grouped as translations, with stable default and prefixed public URLs, canonical links and `hreflang` alternates;
 - a visual page canvas with selection, drag-and-drop ordering, keyboard move controls, duplication and removal;
 - deployment-trusted theme packages with catalog-backed template selection and two bundled themes;
-- versioned reusable sections with [language variants](docs/specs/localized-reusable-sections.md), [linked placements](docs/specs/linked-sections.md), an overview of page usages, and [bulk draft refresh](docs/specs/bulk-section-refresh.md);
+- versioned reusable sections with [language variants](docs/specs/localized-reusable-sections.md), [linked placements](docs/specs/linked-sections.md), an overview of page usages, [bulk draft refresh](docs/specs/bulk-section-refresh.md), and [per-section automatic synchronization on save](docs/specs/automatic-linked-draft-synchronization.md);
 - a versioned, container-registered extension API with declared capabilities, typed publication hooks and owner-visible diagnostics;
 - authenticated self-service password rotation;
 - a live Admin Studio content overview with direct workspace navigation;
@@ -148,7 +150,7 @@ The initial foundation contains:
 - versioned `/api/v1` contracts with frontend types generated from OpenAPI 3.1;
 - architectural decision records.
 
-Remote theme and extension installation, automatic synchronization of linked sections, and approval policies remain planned.
+Remote theme and extension installation remain planned.
 
 ## Import drafts from WordPress
 

@@ -1,5 +1,5 @@
 import { type FormEvent, useEffect, useState } from 'react'
-import { Alert, Button, Card, CardContent, CircularProgress, MenuItem, Stack, TextField, Typography } from '../../ui'
+import { Alert, Button, Card, CardContent, CircularProgress, FormControlLabel, MenuItem, Stack, Switch, TextField, Typography } from '../../ui'
 import { changePassword } from '../auth/api'
 import { getSiteSettings, updateSiteSettings, type SiteSettings } from './api'
 import { useAdminLocale, type AdminLocale } from '../../i18n/AdminLocaleProvider'
@@ -32,7 +32,13 @@ export function SettingsWorkspace({ isOwner, adminLocale, onAdminLocaleChange, o
     if (!settings || !isOwner) return
     setSaving(true); setError(null); setSuccess(null)
     try {
-      const saved = await updateSiteSettings({ siteName: settings.siteName, defaultLocale: settings.defaultLocale, timezone: settings.timezone, version: settings.version })
+      const saved = await updateSiteSettings({
+        siteName: settings.siteName,
+        defaultLocale: settings.defaultLocale,
+        timezone: settings.timezone,
+        version: settings.version,
+        requirePageApproval: settings.requirePageApproval,
+      })
       setSettings(saved); setSuccess(t('Site settings saved.'))
     } catch (reason) { setError(errorMessage(reason, 'Could not save settings.')) }
     finally { setSaving(false) }
@@ -68,6 +74,16 @@ export function SettingsWorkspace({ isOwner, adminLocale, onAdminLocaleChange, o
           <TextField label={t('Site name')} value={settings.siteName} disabled={!isOwner} required slotProps={{ htmlInput: { maxLength: 120 } }} onChange={(event) => setSettings({ ...settings, siteName: event.target.value })} />
           <TextField label={t('Default site locale')} value={settings.defaultLocale} disabled={!isOwner} required helperText={t('Examples: en, en-US, ru-RU')} onChange={(event) => setSettings({ ...settings, defaultLocale: event.target.value })} />
           <TextField label={t('Timezone')} value={settings.timezone} disabled={!isOwner} required helperText={t('IANA identifier, for example Europe/Moscow')} onChange={(event) => setSettings({ ...settings, timezone: event.target.value })} />
+          <FormControlLabel
+            label={t('Require approval before publishing pages')}
+            control={
+              <Switch
+                checked={settings.requirePageApproval ?? false}
+                disabled={!isOwner || saving}
+                onChange={(_, checked) => setSettings({ ...settings, requirePageApproval: checked })}
+              />
+            }
+          />
           {isOwner && <Button type="submit" variant="contained" disabled={saving} sx={{ alignSelf: 'flex-start' }}>{saving ? t('Saving…') : t('Save settings')}</Button>}
         </Stack>
       )}

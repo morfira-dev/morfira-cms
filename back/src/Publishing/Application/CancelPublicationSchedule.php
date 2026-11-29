@@ -20,7 +20,9 @@ final readonly class CancelPublicationSchedule
             return null;
         }
         $cancelled = $schedule->cancel(new \DateTimeImmutable('now', new \DateTimeZone('UTC')));
-        $this->schedules->save($cancelled);
+        if (!$this->schedules->transitionPending($schedule, $cancelled)) {
+            throw new \DomainException('The publication schedule changed before it could be cancelled.');
+        }
 
         return PublicationScheduleView::fromSchedule($cancelled);
     }

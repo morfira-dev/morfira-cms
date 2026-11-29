@@ -12,10 +12,22 @@ final readonly class UpdateSiteSettings
     {
     }
 
-    public function __invoke(string $siteName, string $defaultLocale, string $timezone, int $expectedVersion): SiteSettingsView
+    public function __invoke(
+        string $siteName,
+        string $defaultLocale,
+        string $timezone,
+        int $expectedVersion,
+        ?bool $requirePageApproval = null,
+    ): SiteSettingsView
     {
         $current = $this->settings->get();
-        $updated = $current->revise($siteName, $defaultLocale, $timezone, new \DateTimeImmutable('now', new \DateTimeZone('UTC')));
+        $updated = $current->revise(
+            $siteName,
+            $defaultLocale,
+            $timezone,
+            new \DateTimeImmutable('now', new \DateTimeZone('UTC')),
+            $requirePageApproval,
+        );
         $this->settings->save($updated, $expectedVersion);
 
         return SiteSettingsView::fromSettings($updated);

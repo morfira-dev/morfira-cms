@@ -28,6 +28,7 @@ final readonly class DoctrineSiteSettingsRepository implements SiteSettingsRepos
             self::string($row, 'timezone'),
             self::integer($row, 'version'),
             new \DateTimeImmutable(self::string($row, 'updated_at'), new \DateTimeZone('UTC')),
+            self::integer($row, 'require_page_approval') !== 0,
         );
     }
 
@@ -39,6 +40,7 @@ final readonly class DoctrineSiteSettingsRepository implements SiteSettingsRepos
             'timezone' => $settings->timezone,
             'version' => $settings->version,
             'updated_at' => $settings->updatedAt->format('Y-m-d H:i:s.u'),
+            'require_page_approval' => $settings->requirePageApproval ? 1 : 0,
         ], ['id' => 1, 'version' => $expectedVersion]);
 
         if ($affected !== 1) {

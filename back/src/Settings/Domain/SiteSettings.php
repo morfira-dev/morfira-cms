@@ -12,6 +12,7 @@ final readonly class SiteSettings
         public string $timezone,
         public int $version,
         public \DateTimeImmutable $updatedAt,
+        public bool $requirePageApproval = false,
     ) {
         $nameLength = mb_strlen(trim($siteName));
         if ($nameLength < 1 || $nameLength > 120 || $siteName !== trim($siteName)) {
@@ -28,8 +29,21 @@ final readonly class SiteSettings
         }
     }
 
-    public function revise(string $siteName, string $defaultLocale, string $timezone, \DateTimeImmutable $updatedAt): self
+    public function revise(
+        string $siteName,
+        string $defaultLocale,
+        string $timezone,
+        \DateTimeImmutable $updatedAt,
+        ?bool $requirePageApproval = null,
+    ): self
     {
-        return new self(trim($siteName), $defaultLocale, $timezone, $this->version + 1, $updatedAt);
+        return new self(
+            trim($siteName),
+            $defaultLocale,
+            $timezone,
+            $this->version + 1,
+            $updatedAt,
+            $requirePageApproval ?? $this->requirePageApproval,
+        );
     }
 }

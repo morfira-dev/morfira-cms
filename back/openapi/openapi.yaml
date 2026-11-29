@@ -698,12 +698,13 @@ paths:
             schema: { $ref: '#/components/schemas/UpdateReusableSectionRequest' }
       responses:
         '200':
-          description: Section revised.
+          description: Section revised, with a draft synchronization report when requested.
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/ReusableSection' }
+              schema: { $ref: '#/components/schemas/UpdateReusableSectionResponse' }
         '404': { description: Section not found. }
         '409': { description: Stale version or name conflict. }
+        '422': { description: Invalid section content or synchronization options. }
     delete:
       operationId: deleteReusableSection
       tags: [Admin Content]
@@ -1131,6 +1132,52 @@ paths:
         '404': { description: Review not found. }
         '409': { description: The review has already been decided. }
         '422': { description: Invalid decision or absent changes-requested comment. }
+  /api/v1/admin/page-reviews/{id}/publish:
+    post:
+      operationId: publishApprovedPageReview
+      tags: [Publishing]
+      summary: Publish the exact saved revision of an approved page review as an owner
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/CsrfTokenHeader' }
+      responses:
+        '200':
+          description: The active published snapshot of the reviewed revision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublishedPage' }
+        '401': { description: Authentication required. }
+        '403': { description: Owner role and a valid CSRF token are required. }
+        '404': { description: Review identifier is invalid or the review or saved revision was not found. }
+        '409': { description: Review is not approved, a newer revision is active, or the public URL is occupied. }
+        '422': { description: Unexpected request body or unsupported publication content. }
+  /api/v1/admin/page-reviews/{id}/schedule:
+    put:
+      operationId: scheduleApprovedPageReview
+      tags: [Publishing]
+      summary: Schedule publication of the exact revision of an approved page review
+      description: Owner-only operation. Replaces the existing publication schedule for this page.
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { $ref: '#/components/parameters/CsrfTokenHeader' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/SchedulePageReviewRequest' }
+      responses:
+        '200':
+          description: Pending publication schedule for the approved revision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PublicationSchedule' }
+        '401': { description: Authentication required. }
+        '403': { description: Owner role and a valid CSRF token are required. }
+        '404': { description: Review identifier is invalid or the review or saved revision was not found. }
+        '409': { description: The review is not approved. }
+        '422': { description: Invalid request body or publication date. }
   /_preview/page-reviews/{id}:
     get:
       operationId: previewPageReview
@@ -1261,11 +1308,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: Stale version or public slug collision.
+          description: Stale version, newer active revision, public slug collision, or approval required for this page revision.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/PagePublicationConflict'
         '422':
           description: Invalid publication request.
           content:
@@ -1295,6 +1342,58 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Error'
+  /api/v1/admin/pages/{id}/publication-history:
+    get:
+      operationId: listPagePublicationHistory
+      tags: [Publishing]
+      summary: List immutable publication snapshots for a page
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - { name: id, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 25 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: The active snapshot first, then previous snapshots ordered by first publication time descending and snapshot ID ascending.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PagePublicationHistoryCollection' }
+        '401': { description: Authentication required. }
+        '403': { description: Editor role required. }
+        '422':
+          description: Invalid page identifier or pagination.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /api/v1/admin/page-publication-schedules:
+    get:
+      operationId: listPagePublicationSchedules
+      tags: [Publishing]
+      summary: List the latest publication schedule for each page
+      security: [{ sessionCookie: [] }]
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [pending, completed, failed, cancelled] }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 100, default: 25 }
+        - name: offset
+          in: query
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: Page schedules sorted by scheduled time and schedule ID, ascending.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PagePublicationScheduleCollection' }
+        '401': { description: Authentication required. }
+        '403': { description: Editor role required. }
+        '422':
+          description: Invalid status or pagination filter.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /api/v1/admin/pages/{id}/schedule:
     parameters:
       - name: id
@@ -1350,11 +1449,11 @@ paths:
               schema:
                 $ref: '#/components/schemas/Error'
         '409':
-          description: The requested source version is stale.
+          description: The requested source version is stale or requires approval.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/Error'
+                $ref: '#/components/schemas/PagePublicationConflict'
         '422':
           description: Invalid version or publication date.
           content:
@@ -2831,13 +2930,16 @@ components:
     SiteSettings:
       type: object
       additionalProperties: false
-      required: [siteName, defaultLocale, timezone, version, updatedAt]
+      required: [siteName, defaultLocale, timezone, version, updatedAt, requirePageApproval]
       properties:
         siteName: { type: string, minLength: 1, maxLength: 120 }
         defaultLocale: { type: string, pattern: '^[a-z]{2,3}(?:-[A-Z]{2})?$' }
         timezone: { type: string, minLength: 1, maxLength: 64 }
         version: { type: integer, minimum: 1 }
         updatedAt: { type: string, format: date-time }
+        requirePageApproval:
+          type: boolean
+          description: Require approval of the exact saved revision for direct and scheduled page publication.
     UpdateSiteSettingsRequest:
       type: object
       additionalProperties: false
@@ -2847,6 +2949,9 @@ components:
         defaultLocale: { type: string, pattern: '^[a-z]{2,3}(?:-[A-Z]{2})?$' }
         timezone: { type: string, minLength: 1, maxLength: 64 }
         version: { type: integer, minimum: 1 }
+        requirePageApproval:
+          type: boolean
+          description: The saved value is preserved when omitted.
     AuthenticatedUser:
       type: object
       additionalProperties: false
@@ -4110,6 +4215,9 @@ components:
             - { $ref: '#/components/schemas/Locale' }
             - { type: 'null' }
         translationGroupId: { type: string, format: uuid }
+        autoSyncLinkedDrafts:
+          type: boolean
+          description: Automatic synchronization on save is enabled. Omission means off.
     ReusableSectionCollection:
       type: object
       additionalProperties: false
@@ -4139,6 +4247,57 @@ components:
         name: { type: string, minLength: 1, maxLength: 120 }
         blocks: { type: array, minItems: 1, items: { $ref: '#/components/schemas/PageBlock' } }
         version: { type: integer, minimum: 1 }
+        autoSyncLinkedDrafts:
+          type: boolean
+          description: Save the section's automatic synchronization policy. Omission preserves the saved policy.
+        syncLinkedDrafts:
+          type: object
+          additionalProperties: false
+          description: Configure the draft refresh batch. When this object is omitted, the saved policy applies.
+          properties:
+            mode:
+              type: string
+              enum: [once, inherit]
+              default: once
+              description: Run one batch explicitly or use the section's saved policy.
+            excludePageId:
+              type: string
+              format: uuid
+              description: Exclude the draft currently open in the editor.
+    UpdateReusableSectionResponse:
+      type: object
+      additionalProperties: false
+      required: [id, name, blocks, version, createdAt, updatedAt, locale, translationGroupId]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        blocks: { type: array, minItems: 1, items: { $ref: '#/components/schemas/PageBlock' } }
+        version: { type: integer, minimum: 1 }
+        createdAt: { type: string, format: date-time }
+        updatedAt: { type: string, format: date-time }
+        locale:
+          oneOf:
+            - { $ref: '#/components/schemas/Locale' }
+            - { type: 'null' }
+        translationGroupId: { type: string, format: uuid }
+        autoSyncLinkedDrafts:
+          type: boolean
+          description: Automatic synchronization on save is enabled. Omission means off.
+        draftSync:
+          type: object
+          additionalProperties: false
+          required: [items, hasMore]
+          properties:
+            items:
+              type: array
+              maxItems: 50
+              items: { $ref: '#/components/schemas/RefreshReusableSectionResult' }
+            hasMore:
+              type: boolean
+              description: More linked drafts were outside this batch.
+            interrupted:
+              type: boolean
+              description: The section was saved, but the refresh did not finish or was superseded.
     ReusableSectionUsage:
       type: object
       additionalProperties: false
@@ -4206,6 +4365,15 @@ components:
           type: string
           format: date-time
           description: Future RFC 3339 publication time. It is normalized to UTC.
+    SchedulePageReviewRequest:
+      type: object
+      additionalProperties: false
+      required: [scheduledAt]
+      properties:
+        scheduledAt:
+          type: string
+          format: date-time
+          description: Future RFC 3339 publication time. It is normalized to UTC.
     PublicationSchedule:
       type: object
       additionalProperties: false
@@ -4238,6 +4406,53 @@ components:
         updatedAt:
           type: string
           format: date-time
+        pageReviewId:
+          type: string
+          format: uuid
+          description: The approved page review if the schedule was created from a review.
+    PagePublicationHistoryItem:
+      type: object
+      additionalProperties: false
+      required: [snapshotId, sourceRevision, title, locale, url, publishedAt, active]
+      properties:
+        snapshotId: { type: string, format: uuid }
+        sourceRevision: { type: integer, minimum: 1 }
+        title: { type: string }
+        locale: { $ref: '#/components/schemas/Locale' }
+        url:
+          type: string
+          format: uri-reference
+          description: Recorded public path. The current route is identified by active.
+        publishedAt:
+          type: string
+          format: date-time
+          description: Time when this immutable snapshot was first published.
+        active: { type: boolean }
+    PagePublicationHistoryCollection:
+      type: object
+      additionalProperties: false
+      required: [items, hasMore]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PagePublicationHistoryItem' }
+        hasMore: { type: boolean }
+    PagePublicationScheduleCollection:
+      type: object
+      additionalProperties: false
+      required: [items, hasMore]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PublicationSchedule' }
+        hasMore: { type: boolean }
+    PagePublicationConflict:
+      type: object
+      additionalProperties: false
+      required: [error]
+      properties:
+        error: { type: string }
+        code: { type: string, enum: [page_approval_required] }
     Error:
       type: object
       additionalProperties: false

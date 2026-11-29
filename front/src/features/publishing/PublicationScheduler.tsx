@@ -7,6 +7,8 @@ import {
   type PublicationTargetType,
   putPublicationSchedule,
 } from './api'
+import { PageApprovalRequiredError, pageApprovalRequiredMessage } from './pageApprovalError'
+import { defaultLocalPublicationDateTime, toFuturePublicationTimestamp, toLocalPublicationDateTime } from './publicationDateTime'
 import { useAdminLocale } from '../../i18n/AdminLocaleProvider'
 import type { MessageKey } from '../../i18n/messages'
 import { scheduleAbortableLoad } from '../../utils/scheduleAbortableLoad'
@@ -16,45 +18,49 @@ interface PublicationSchedulerProps {
   targetId: string
   sourceVersion: number
   dirty: boolean
+  reload?: number
 }
 
-export function PublicationScheduler({ target, targetId, sourceVersion, dirty }: PublicationSchedulerProps) {
+export function PublicationScheduler({ target, targetId, sourceVersion, dirty, reload = 0 }: PublicationSchedulerProps) {
   const { errorMessage, formatDateTime, t } = useAdminLocale()
   const [schedule, setSchedule] = useState<PublicationSchedule | null>(null)
-  const [scheduledAt, setScheduledAt] = useState(defaultLocalDateTime)
+  const [scheduledAt, setScheduledAt] = useState(defaultLocalPublicationDateTime)
   const [loading, setLoading] = useState(true)
   const [submitting, setSubmitting] = useState(false)
   const [error, setError] = useState<{ reason?: unknown; message: MessageKey } | null>(null)
+  const reviewScheduled = schedule?.status === 'pending' && !!schedule.pageReviewId
 
   useEffect(() => scheduleAbortableLoad((signal) => {
     setLoading(true)
     setError(null)
     setSchedule(null)
-    setScheduledAt(defaultLocalDateTime())
+    setScheduledAt(defaultLocalPublicationDateTime())
     getPublicationSchedule(target, targetId, signal)
       .then((current) => {
         if (signal.aborted) return
         setSchedule(current)
-        if (current?.status === 'pending') setScheduledAt(toLocalDateTime(current.scheduledAt))
+        if (current?.status === 'pending') setScheduledAt(toLocalPublicationDateTime(current.scheduledAt))
       })
       .catch((reason: unknown) => {
         if (!signal.aborted) setError({ reason, message: 'Could not load the publication schedule.' })
       })
       .finally(() => { if (!signal.aborted) setLoading(false) })
-  }), [target, targetId])
+  }), [target, targetId, reload])
 
   async function plan() {
-    const parsed = new Date(scheduledAt)
-    if (!scheduledAt || Number.isNaN(parsed.getTime()) || parsed <= new Date()) {
+    const timestamp = toFuturePublicationTimestamp(scheduledAt)
+    if (!timestamp) {
       setError({ message: 'Choose a future publication date and time.' })
       return
     }
     setSubmitting(true)
     setError(null)
     try {
-      setSchedule(await putPublicationSchedule(target, targetId, sourceVersion, parsed.toISOString()))
+      setSchedule(await putPublicationSchedule(target, targetId, sourceVersion, timestamp))
     } catch (reason) {
-      setError({ reason, message: 'Could not schedule publication.' })
+      setError(reason instanceof PageApprovalRequiredError
+        ? { message: pageApprovalRequiredMessage }
+        : { reason, message: 'Could not schedule publication.' })
     } finally {
       setSubmitting(false)
     }
@@ -84,36 +90,38 @@ export function PublicationScheduler({ target, targetId, sourceVersion, dirty }:
       {error && <Alert severity="error">{errorMessage(error.reason, error.message)}</Alert>}
       {schedule?.failureReason && <Alert severity="error">{errorMessage(new Error(schedule.failureReason), 'Scheduled publication failed.')}</Alert>}
       {schedule?.status === 'pending' && (
-        <Alert severity="info">{t('Version {{version}} is scheduled for {{date}}.', { version: schedule.sourceVersion, date: formatDateTime(schedule.scheduledAt) })}</Alert>
+        <Alert severity="info">
+          {schedule.pageReviewId
+            ? t('Approved revision {{revision}} is scheduled for {{date}}.', { revision: schedule.sourceVersion, date: formatDateTime(schedule.scheduledAt) })
+            : t('Version {{version}} is scheduled for {{date}}.', { version: schedule.sourceVersion, date: formatDateTime(schedule.scheduledAt) })}
+        </Alert>
       )}
       <Stack direction={{ xs: 'column', sm: 'row' }} spacing={1.5}>
-        <TextField
-          type="datetime-local"
-          label={t('Publish at')}
-          value={scheduledAt}
-          onChange={(event) => setScheduledAt(event.target.value)}
-          disabled={loading || submitting}
-          slotProps={{ inputLabel: { shrink: true } }}
-          fullWidth
-        />
-        <Button type="button" variant="outlined" disabled={loading || submitting || dirty} onClick={() => void plan()} sx={{ minWidth: 170 }}>
-          {submitting ? t('Working…') : schedule?.status === 'pending' ? t('Reschedule') : t('Schedule')}
-        </Button>
+        {reviewScheduled ? (
+          <Typography variant="body2" color="text.secondary" sx={{ alignSelf: 'center' }}>
+            {t('Use the approved review to change the publication time.')}
+          </Typography>
+        ) : (
+          <>
+            <TextField
+              type="datetime-local"
+              label={t('Publish at')}
+              value={scheduledAt}
+              onChange={(event) => setScheduledAt(event.target.value)}
+              disabled={loading || submitting}
+              slotProps={{ inputLabel: { shrink: true } }}
+              fullWidth
+            />
+            <Button type="button" variant="outlined" disabled={loading || submitting || dirty} onClick={() => void plan()} sx={{ minWidth: 170 }}>
+              {submitting ? t('Working…') : schedule?.status === 'pending' ? t('Reschedule') : t('Schedule')}
+            </Button>
+          </>
+        )}
         {schedule?.status === 'pending' && (
           <Button type="button" color="error" disabled={submitting} onClick={() => void cancel()}>{t('Cancel')}</Button>
         )}
       </Stack>
-      {dirty && <Typography variant="caption" color="warning.main">{t('Save the draft before scheduling it.')}</Typography>}
+      {dirty && !reviewScheduled && <Typography variant="caption" color="warning.main">{t('Save the draft before scheduling it.')}</Typography>}
     </Stack>
   )
-}
-
-function defaultLocalDateTime(): string {
-  return toLocalDateTime(new Date(Date.now() + 60 * 60 * 1000).toISOString())
-}
-
-function toLocalDateTime(value: string): string {
-  const date = new Date(value)
-  const local = new Date(date.getTime() - date.getTimezoneOffset() * 60_000)
-  return local.toISOString().slice(0, 16)
 }

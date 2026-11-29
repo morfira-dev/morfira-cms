@@ -13,7 +13,7 @@ Authors and owners need to coordinate decisions on an exact page revision as lat
 - Open an authenticated HTML preview of the submitted revision from the queue or the page's review history.
 
 ## Non-goals
-- Mandatory approval policies, publishing historical approved revisions, and scheduled approval-based publication. Direct publishing and scheduling retain their existing contracts.
+- [Publishing an approved revision](publish-approved-page-revisions.md) and enforcing the [site publication policy](page-publication-approval-policy.md) use separate contracts.
 
 ## Actors and permissions
 Editors and owners can submit, list, and preview page reviews. Owners decide pending reviews. Mutating API calls use the existing session and CSRF protections.

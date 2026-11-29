@@ -55,7 +55,7 @@ final readonly class ManageReusableSections
      * @param list<array<string, mixed>> $blocks
      * @return SectionData
      */
-    public function update(string $id, string $name, array $blocks, int $expectedVersion): array
+    public function update(string $id, string $name, array $blocks, int $expectedVersion, ?bool $autoSyncLinkedDrafts = null): array
     {
         $current = $this->sections->get($id);
         if ($current === null) {
@@ -64,7 +64,12 @@ final readonly class ManageReusableSections
         if ($current->version !== $expectedVersion) {
             throw new ReusableSectionConflict();
         }
-        $updated = $current->revise($name, self::blocks($blocks), new \DateTimeImmutable('now', new \DateTimeZone('UTC')));
+        $updated = $current->revise(
+            $name,
+            self::blocks($blocks),
+            new \DateTimeImmutable('now', new \DateTimeZone('UTC')),
+            $autoSyncLinkedDrafts,
+        );
         $this->sections->save($updated, $expectedVersion);
 
         return $updated->toArray();

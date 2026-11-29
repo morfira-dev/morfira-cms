@@ -14,8 +14,11 @@ use Cms\Publishing\Domain\PublicationTarget;
 
 final readonly class PlanPagePublication
 {
-    public function __construct(private PageRepository $pages, private PublicationScheduleRepository $schedules)
-    {
+    public function __construct(
+        private PageRepository $pages,
+        private PublicationScheduleRepository $schedules,
+        private ?RequirePagePublicationApproval $requireApproval = null,
+    ) {
     }
 
     public function __invoke(string $id, int $sourceVersion, \DateTimeImmutable $scheduledAt): PublicationScheduleView
@@ -26,6 +29,9 @@ final readonly class PlanPagePublication
         }
         if ($page->version !== $sourceVersion) {
             throw new PageVersionConflict();
+        }
+        if ($this->requireApproval !== null) {
+            ($this->requireApproval)($page->id, $sourceVersion);
         }
 
         return $this->plan(PublicationTarget::Page, $id, $sourceVersion, $scheduledAt);

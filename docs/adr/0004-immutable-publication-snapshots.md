@@ -12,6 +12,8 @@ The `(page_id, source_revision)` pair is unique, making repeated publication of 
 
 Public HTML and `/api/v1/content` read only the active snapshot. Snapshot identifiers are used as ETags. Slugs remain globally unique among active public routes.
 
+The [admin publication history](../specs/page-publication-history.md) reads metadata from the retained snapshots and marks the current route's snapshot as active.
+
 ## Consequences
 
 - an incomplete draft can never leak through delivery reads;

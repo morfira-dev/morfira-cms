@@ -52,6 +52,9 @@ test('opens draft URLs directly with one set of editor reads and handles unavail
       case `/api/v1/admin/entries/${entryId}/schedule`:
         await route.fulfill({ status: 404, json: { error: 'Schedule not found.' } })
         break
+      case `/api/v1/admin/pages/${pageId}/publication-history`:
+        await route.fulfill({ json: { items: [], hasMore: false } })
+        break
       default:
         await route.fulfill({ json: { items: [] } })
     }
@@ -68,6 +71,14 @@ test('opens draft URLs directly with one set of editor reads and handles unavail
   for (const suffix of ['redirects', 'revisions', 'schedule']) {
     expect(started.filter((path) => path === `/api/v1/admin/pages/${pageId}/${suffix}`)).toHaveLength(1)
   }
+  const historyPath = `/api/v1/admin/pages/${pageId}/publication-history`
+  expect(started).not.toContain(historyPath)
+  await page.getByRole('button', { name: 'Publication history', exact: true }).click()
+  const history = page.getByRole('dialog', { name: 'Publication history', exact: true })
+  await expect(history.getByText('No publication snapshots to show.')).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  expect(started.filter((path) => path === historyPath)).toHaveLength(1)
+  await history.getByRole('button', { name: 'Close', exact: true }).click()
 
   started.length = 0
   const entryUrl = `/admin/entries?draft=${entryId}&type=${typeId}`

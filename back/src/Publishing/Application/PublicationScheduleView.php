@@ -18,12 +18,24 @@ final readonly class PublicationScheduleView
         public ?string $failureReason,
         public string $createdAt,
         public string $updatedAt,
+        public ?string $pageReviewId,
     ) {
     }
 
     public static function fromSchedule(PublicationSchedule $schedule): self
     {
-        return new self($schedule->id, $schedule->target->value, $schedule->targetId, $schedule->sourceVersion, $schedule->scheduledAt->format(DATE_RFC3339_EXTENDED), $schedule->status->value, $schedule->failureReason, $schedule->createdAt->format(DATE_RFC3339_EXTENDED), $schedule->updatedAt->format(DATE_RFC3339_EXTENDED));
+        return new self(
+            $schedule->id,
+            $schedule->target->value,
+            $schedule->targetId,
+            $schedule->sourceVersion,
+            $schedule->scheduledAt->format(DATE_RFC3339_EXTENDED),
+            $schedule->status->value,
+            $schedule->failureReason,
+            $schedule->createdAt->format(DATE_RFC3339_EXTENDED),
+            $schedule->updatedAt->format(DATE_RFC3339_EXTENDED),
+            $schedule->pageReviewId,
+        );
     }
 
     /** @return array<string, int|string|null> */
@@ -39,6 +51,7 @@ final readonly class PublicationScheduleView
             'failureReason' => $this->failureReason,
             'createdAt' => $this->createdAt,
             'updatedAt' => $this->updatedAt,
+            ...($this->pageReviewId === null ? [] : ['pageReviewId' => $this->pageReviewId]),
         ];
     }
 }
