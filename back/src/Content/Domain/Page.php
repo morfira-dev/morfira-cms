@@ -28,9 +28,18 @@ final readonly class Page
         self::assertTranslationGroupId($translationGroupId);
     }
 
-    public static function draft(PageId $id, PageTitle $title, PageSlug $slug, \DateTimeImmutable $createdAt, string $locale = 'en', ?string $translationGroupId = null): self
-    {
-        return new self($id, $title, $slug, PageStatus::Draft, [], PageSeo::defaults(), PageLayout::defaults(), 1, $createdAt, $createdAt, $locale, $translationGroupId ?? $id->value);
+    /** @param list<PageBlock> $blocks */
+    public static function draft(
+        PageId $id,
+        PageTitle $title,
+        PageSlug $slug,
+        \DateTimeImmutable $createdAt,
+        string $locale = 'en',
+        ?string $translationGroupId = null,
+        array $blocks = [],
+        ?PageLayout $layout = null,
+    ): self {
+        return new self($id, $title, $slug, PageStatus::Draft, $blocks, PageSeo::defaults(), $layout ?? PageLayout::defaults(), 1, $createdAt, $createdAt, $locale, $translationGroupId ?? $id->value);
     }
 
     /** @param list<PageBlock> $blocks

@@ -4,6 +4,7 @@ import { createPage, createPageRedirect, deletePage, deletePageRedirect, getPage
 import { publishPageReview, schedulePageReview } from './reviewsApi'
 import { PageApprovalRequiredError } from '../publishing/pageApprovalError'
 import { updateReusableSection, type ReusableSection, type UpdateReusableSectionResponse } from './catalogApi'
+import { createPageTemplate, getPageTemplates, PageTemplateConflict, type PageTemplate } from './pageTemplatesApi'
 
 const revision: PageUpdate = {
   title: 'Landing',
@@ -133,6 +134,54 @@ describe('createPage', () => {
     await createPage('Landing', 'landing', 'ru-RU', page.translationGroupId)
 
     expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({ title: 'Landing', slug: 'landing', locale: 'ru-RU', translationGroupId: page.translationGroupId })
+  })
+
+  it('sends the selected template while preserving the supplied page identity fields', async () => {
+    const templateId = '21ee498b-f19c-43a4-9961-aa32c9da3ec2'
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ token: 'csrf-token' }))
+      .mockResolvedValueOnce(Response.json(page, { status: 201 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await createPage('Configured draft', 'configured-draft', 'ru-RU', page.translationGroupId, templateId)
+
+    expect(JSON.parse(String(fetchMock.mock.calls[1][1]?.body))).toEqual({
+      title: 'Configured draft', slug: 'configured-draft', locale: 'ru-RU', translationGroupId: page.translationGroupId, templateId,
+    })
+  })
+})
+
+describe('page template API', () => {
+  it('loads template descriptors and captures the exact saved source revision with CSRF', async () => {
+    const template: PageTemplate = {
+      id: '21ee498b-f19c-43a4-9961-aa32c9da3ec2',
+      name: 'Landing starter',
+      sourceLocale: 'en',
+      blockCount: 2,
+      layout: { theme: 'morfira', template: 'standard' },
+      createdAt: page.createdAt,
+    }
+    const request = { name: template.name, sourcePageId: page.id, sourceVersion: 3 }
+    const controller = new AbortController()
+    const fetchMock = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({ items: [template] }))
+      .mockResolvedValueOnce(Response.json({ token: 'csrf-token' }))
+      .mockResolvedValueOnce(Response.json(template, { status: 201 }))
+      .mockResolvedValueOnce(Response.json({ error: 'The draft changed.' }, { status: 409 }))
+    vi.stubGlobal('fetch', fetchMock)
+
+    await expect(getPageTemplates(controller.signal)).resolves.toEqual([template])
+    const [listUrl, listRequest] = fetchMock.mock.calls[0]
+    expect(listUrl).toBe('/api/v1/admin/page-templates')
+    expect(listRequest).toMatchObject({ signal: controller.signal, credentials: 'same-origin' })
+    expect(new Headers(listRequest?.headers).get('X-CSRF-Token')).toBeNull()
+    await expect(createPageTemplate(request, controller.signal)).resolves.toEqual(template)
+    const [captureUrl, captureRequest] = fetchMock.mock.calls[2]
+    expect(captureUrl).toBe(listUrl)
+    expect(captureRequest).toMatchObject({ method: 'POST', signal: controller.signal })
+    expect(new Headers(captureRequest?.headers).get('X-CSRF-Token')).toBe('csrf-token')
+    expect(JSON.parse(String(captureRequest?.body))).toEqual(request)
+    await expect(createPageTemplate(request)).rejects.toBeInstanceOf(PageTemplateConflict)
   })
 })
 

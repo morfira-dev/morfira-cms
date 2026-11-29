@@ -50,6 +50,8 @@ import { RichTextEditor } from '../richText/RichTextEditor'
 import { createUuid } from '../../utils/createUuid'
 import { getReusableSections, getThemes, type ReusableSection, type Theme } from './catalogApi'
 import { PageSectionsPanel } from './PageSectionsPanel'
+import { PageTemplatePicker, SavePageTemplate } from './PageTemplateActions'
+import type { PageTemplate } from './pageTemplatesApi'
 import { PageReviewActions } from './PageReviewActions'
 import { PageReviewDialog } from './PageReviewDialog'
 import { duplicatePageBlock, movePageBlock, removePageBlock, richTextPreview, type PageComposition } from './pageBuilder'
@@ -83,6 +85,7 @@ export function PagesWorkspace({ isOwner, mediaAssets, navigationMenus }: PagesW
   const [defaultLocale, setDefaultLocale] = useState('en')
   const [requirePageApproval, setRequirePageApproval] = useState(false)
   const [translationSourceId, setTranslationSourceId] = useState('')
+  const [pageTemplate, setPageTemplate] = useState<PageTemplate | null>(null)
   const [editing, setEditing] = useState<PageSummary | null>(null)
   const [editingDirty, setEditingDirty] = useState(false)
   const [reviewQueueOpen, setReviewQueueOpen] = useState(false)
@@ -167,12 +170,13 @@ export function PagesWorkspace({ isOwner, mediaAssets, navigationMenus }: PagesW
 
     try {
       const source = pages.find((page) => page.id === translationSourceId)
-      const page = await createPage(title, slug, locale, source?.translationGroupId)
+      const page = await createPage(title, slug, locale, source?.translationGroupId, pageTemplate?.id)
       setPages((current) => [page, ...current])
       setTitle('')
       setSlug('')
       setLocale(defaultLocale)
       setTranslationSourceId('')
+      setPageTemplate(null)
     } catch (reason) {
       setError(localizedError(adminLocale, reason, t('Could not create the page.')))
     } finally {
@@ -491,6 +495,7 @@ export function PagesWorkspace({ isOwner, mediaAssets, navigationMenus }: PagesW
               {submitting ? t('Creating…') : t('Create draft')}
             </Button>
           </Stack>
+          <PageTemplatePicker selected={pageTemplate} disabled={submitting} onSelect={setPageTemplate} />
         </CardContent>
 
         <Divider />
@@ -583,6 +588,12 @@ export function PagesWorkspace({ isOwner, mediaAssets, navigationMenus }: PagesW
                 onScheduled={refreshScheduleAfterReview}
               />
               <PagePublicationHistory key={`publication-history-${editing.id}`} pageId={editing.id} publicSiteUrl={publicSiteUrl} />
+              <SavePageTemplate
+                key={`page-template-${editorAttempt}`}
+                pageId={editing.id}
+                sourceVersion={editing.version}
+                disabled={editingDirty || saving || deleting || restoringRevision !== null}
+              />
 
               {publication && publication.pageId === editing.id && (
                 <Alert severity="success">

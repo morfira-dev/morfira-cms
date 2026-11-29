@@ -52,6 +52,11 @@ final readonly class PageBlock
         return ['id' => $this->id, 'type' => $this->type, 'data' => $this->data];
     }
 
+    public function copyWithFreshId(): self
+    {
+        return new self(PageId::new()->value, $this->type, $this->data);
+    }
+
     /** @param array<string, string> $data */
     private static function validateData(string $type, array $data): void
     {

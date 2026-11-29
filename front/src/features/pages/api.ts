@@ -22,11 +22,16 @@ export async function getPages(signal?: AbortSignal): Promise<PageSummary[]> {
   return body.items
 }
 
-export async function createPage(title: string, slug: string, locale = 'en', translationGroupId?: string): Promise<PageSummary> {
+export async function createPage(title: string, slug: string, locale = 'en', translationGroupId?: string, templateId?: string): Promise<PageSummary> {
+  const payload: components['schemas']['CreatePageRequest'] = {
+    title, slug, locale,
+    ...(translationGroupId ? { translationGroupId } : {}),
+    ...(templateId ? { templateId } : {}),
+  }
   const response = await apiFetch('/api/v1/admin/pages', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ title, slug, locale, ...(translationGroupId ? { translationGroupId } : {}) }),
+    body: JSON.stringify(payload),
   })
 
   if (!response.ok) {

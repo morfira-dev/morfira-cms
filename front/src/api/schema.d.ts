@@ -521,6 +521,24 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/page-templates": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** List page starter templates */
+        get: operations["listPageTemplates"];
+        put?: never;
+        /** Save the current draft composition as a starter template */
+        post: operations["createPageTemplate"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/pages": {
         parameters: {
             query?: never;
@@ -531,7 +549,10 @@ export interface paths {
         /** List pages */
         get: operations["listPages"];
         put?: never;
-        /** Create a page draft */
+        /**
+         * Create a page draft
+         * @description An optional page starter template supplies initial blocks and layout. Each copied block receives a new ID.
+         */
         post: operations["createPage"];
         delete?: never;
         options?: never;
@@ -1742,12 +1763,39 @@ export interface components {
             /** Format: date-time */
             publishedAt: string;
         };
+        CreatePageTemplateRequest: {
+            name: string;
+            /** Format: uuid */
+            sourcePageId: string;
+            sourceVersion: number;
+        };
+        PageTemplate: {
+            /** Format: uuid */
+            id: string;
+            name: string;
+            sourceLocale: components["schemas"]["Locale"];
+            blockCount: number;
+            layout: {
+                theme: string;
+                template: string;
+            };
+            /** Format: date-time */
+            createdAt: string;
+        };
+        PageTemplateCollection: {
+            items: components["schemas"]["PageTemplate"][];
+        };
         CreatePageRequest: {
             title: string;
             slug: string;
             locale?: components["schemas"]["Locale"];
             /** Format: uuid */
             translationGroupId?: string;
+            /**
+             * Format: uuid
+             * @description An optional saved page starter template ID.
+             */
+            templateId?: string;
         };
         UpdatePageRequest: {
             title: string;
@@ -4133,6 +4181,108 @@ export interface operations {
             };
         };
     };
+    listPageTemplates: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Template summaries ordered by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageTemplateCollection"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Editor permission required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    createPageTemplate: {
+        parameters: {
+            query?: never;
+            header: {
+                /** @description Session-bound token obtained from `/api/v1/auth/csrf`. */
+                "X-CSRF-Token": components["parameters"]["CsrfTokenHeader"];
+            };
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreatePageTemplateRequest"];
+            };
+        };
+        responses: {
+            /** @description Template captured from the saved source revision. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PageTemplate"];
+                };
+            };
+            /** @description Authentication required. */
+            401: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Editor permission and a valid CSRF token are required. */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            /** @description Source page is missing. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Source draft revision is stale or the template name already exists. */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Invalid template name, source page ID, or source draft revision. */
+            422: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
     listPages: {
         parameters: {
             query?: never;
@@ -4178,7 +4328,16 @@ export interface operations {
                     "application/json": components["schemas"]["Page"];
                 };
             };
-            /** @description The slug is already in use. */
+            /** @description The selected page starter template does not exist. */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The localized slug or translation locale is already in use. */
             409: {
                 headers: {
                     [name: string]: unknown;

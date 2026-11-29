@@ -9,10 +9,12 @@ use Cms\Content\Application\GetPage\GetPage;
 use Cms\Content\Application\ListPages\ListPages;
 use Cms\Content\Application\PageView;
 use Cms\Content\Application\UpdatePage\UpdatePage;
+use Cms\Content\Domain\PageId;
 use Cms\Content\Domain\PageNotFound;
 use Cms\Content\Domain\PageLayout;
 use Cms\Content\Domain\PageSeo;
 use Cms\Content\Domain\PageSlugAlreadyExists;
+use Cms\Content\Domain\PageTemplateNotFound;
 use Cms\Content\Domain\PageTranslationAlreadyExists;
 use Cms\Content\Domain\PageVersionConflict;
 use Symfony\Component\HttpFoundation\JsonResponse;
@@ -59,13 +61,19 @@ final readonly class PageController
         $slug = $payload['slug'] ?? null;
         $locale = $payload['locale'] ?? null;
         $translationGroupId = $payload['translationGroupId'] ?? null;
+        $templateId = $payload['templateId'] ?? null;
 
         if (!is_string($title) || !is_string($slug) || ($locale !== null && !is_string($locale)) || ($translationGroupId !== null && !is_string($translationGroupId))) {
             return new JsonResponse(['error' => 'Title, slug and locale must be strings.'], 422);
         }
+        if (array_key_exists('templateId', $payload) && (!is_string($templateId) || trim($templateId) !== $templateId)) {
+            return new JsonResponse(['error' => 'A template ID must be a UUID.'], 422);
+        }
 
         try {
-            $page = ($this->createPage)($title, $slug, $locale, $translationGroupId);
+            $page = ($this->createPage)($title, $slug, $locale, $translationGroupId, is_string($templateId) ? PageId::fromString($templateId) : null);
+        } catch (PageTemplateNotFound $exception) {
+            return new JsonResponse(['error' => $exception->getMessage()], 404);
         } catch (PageSlugAlreadyExists|PageTranslationAlreadyExists $exception) {
             return new JsonResponse(['error' => $exception->getMessage()], 409);
         } catch (\InvalidArgumentException $exception) {

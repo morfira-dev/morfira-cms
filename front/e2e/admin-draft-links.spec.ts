@@ -80,6 +80,15 @@ test('opens draft URLs directly with one set of editor reads and handles unavail
   expect(started.filter((path) => path === historyPath)).toHaveLength(1)
   await history.getByRole('button', { name: 'Close', exact: true }).click()
 
+  const templatesPath = '/api/v1/admin/page-templates'
+  expect(started).not.toContain(templatesPath)
+  await page.getByRole('button', { name: 'Choose page template', exact: true }).click()
+  const templates = page.getByRole('dialog', { name: 'Page templates', exact: true })
+  await expect(templates.getByText('Save a draft as a page template to start a library.')).toBeVisible()
+  await page.waitForLoadState('networkidle')
+  expect(started.filter((path) => path === templatesPath)).toHaveLength(1)
+  await templates.getByRole('button', { name: 'Close', exact: true }).click()
+
   started.length = 0
   const entryUrl = `/admin/entries?draft=${entryId}&type=${typeId}`
   await page.goto(entryUrl)

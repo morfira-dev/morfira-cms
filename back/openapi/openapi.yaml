@@ -1039,6 +1039,48 @@ paths:
         '401': { description: Authentication required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '403': { description: Owner permission is required, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
         '404': { description: Run not found, content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } } }
+  /api/v1/admin/page-templates:
+    get:
+      operationId: listPageTemplates
+      tags: [Admin Content]
+      summary: List page starter templates
+      security: [{ sessionCookie: [] }]
+      responses:
+        '200':
+          description: Template summaries ordered by name.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageTemplateCollection' }
+        '401': { description: Authentication required. }
+        '403': { description: Editor permission required. }
+    post:
+      operationId: createPageTemplate
+      tags: [Admin Content]
+      summary: Save the current draft composition as a starter template
+      security: [{ sessionCookie: [] }]
+      parameters: [{ $ref: '#/components/parameters/CsrfTokenHeader' }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CreatePageTemplateRequest' }
+      responses:
+        '201':
+          description: Template captured from the saved source revision.
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PageTemplate' }
+        '401': { description: Authentication required. }
+        '403': { description: Editor permission and a valid CSRF token are required. }
+        '404':
+          description: Source page is missing.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '409':
+          description: Source draft revision is stale or the template name already exists.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
+        '422':
+          description: Invalid template name, source page ID, or source draft revision.
+          content: { application/json: { schema: { $ref: '#/components/schemas/Error' } } }
   /api/v1/admin/pages:
     get:
       operationId: listPages
@@ -1057,6 +1099,7 @@ paths:
       operationId: createPage
       tags: [Admin Content]
       summary: Create a page draft
+      description: An optional page starter template supplies initial blocks and layout. Each copied block receives a new ID.
       security:
         - sessionCookie: []
       parameters:
@@ -1074,8 +1117,14 @@ paths:
             application/json:
               schema:
                 $ref: '#/components/schemas/Page'
+        '404':
+          description: The selected page starter template does not exist.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
         '409':
-          description: The slug is already in use.
+          description: The localized slug or translation locale is already in use.
           content:
             application/json:
               schema:
@@ -3730,6 +3779,39 @@ components:
         publishedAt:
           type: string
           format: date-time
+    CreatePageTemplateRequest:
+      type: object
+      additionalProperties: false
+      required: [name, sourcePageId, sourceVersion]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 120 }
+        sourcePageId: { type: string, format: uuid }
+        sourceVersion: { type: integer, minimum: 1 }
+    PageTemplate:
+      type: object
+      additionalProperties: false
+      required: [id, name, sourceLocale, blockCount, layout, createdAt]
+      properties:
+        id: { type: string, format: uuid }
+        name: { type: string, minLength: 1, maxLength: 120 }
+        sourceLocale: { $ref: '#/components/schemas/Locale' }
+        blockCount: { type: integer, minimum: 0 }
+        layout:
+          type: object
+          additionalProperties: false
+          required: [theme, template]
+          properties:
+            theme: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$' }
+            template: { type: string, pattern: '^[a-z][a-z0-9-]{0,63}$' }
+        createdAt: { type: string, format: date-time }
+    PageTemplateCollection:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: '#/components/schemas/PageTemplate' }
     CreatePageRequest:
       type: object
       additionalProperties: false
@@ -3748,6 +3830,10 @@ components:
         translationGroupId:
           type: string
           format: uuid
+        templateId:
+          type: string
+          format: uuid
+          description: An optional saved page starter template ID.
     UpdatePageRequest:
       type: object
       additionalProperties: false

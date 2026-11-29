@@ -22,6 +22,7 @@ The page editor exposes block forms but lacks direct reordering, selection, visu
 2. Selecting a block opens its inspector.
 3. Dragging or move actions change only the local order until the revision is saved.
 4. Preview and publication continue to use the server-owned block contract.
+5. Editors can capture a saved composition and use it to start another page through the [starter template catalog](page-starter-templates.md).
 
 ## Contracts
 - No new public persistence shape is required for ordering; the ordered block list remains authoritative.
