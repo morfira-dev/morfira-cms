@@ -1,3 +1,11 @@
+## [1.17.0](https://github.com/morfira-dev/morfira-cms/compare/v1.16.0...v1.17.0) (2026-11-29)
+
+### Features
+
+* **content:** add reusable page starter templates ([39917fe](https://github.com/morfira-dev/morfira-cms/commit/39917fe2a3ba110b3298477d7a71718690a8c321))
+* **editorial:** add approval workflows and linked draft synchronization ([5c59694](https://github.com/morfira-dev/morfira-cms/commit/5c596942a0632c2204650925cee11ca6ee2dfd0a))
+* **extensions:** install declarative themes and extension bundles ([344b6db](https://github.com/morfira-dev/morfira-cms/commit/344b6db60e4a9eb109790884ebba565d1ea9288d))
+
 ## [1.16.0](https://github.com/morfira-dev/morfira-cms/compare/v1.15.0...v1.16.0) (2026-11-25)
 
 ### Features
